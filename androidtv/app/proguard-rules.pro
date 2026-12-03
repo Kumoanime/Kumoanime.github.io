@@ -29,3 +29,4 @@
 -keep class * extends uy.kohesive.injekt.api.FullTypeReference { *; }
 -keep class * extends uy.kohesive.injekt.api.TypeReference { *; }
 -keep class app.kumo.tv.Aniyomi** { *; }
+-keep class dev.mihon.** { *; }

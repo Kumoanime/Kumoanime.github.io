@@ -100,6 +100,7 @@ object Aniyomi {
         // What extensions take from Aniyomi's dependency injection.
         // Never allowed to stop Kumo from starting: at worst extensions can't load.
         runCatching {
+            dev.mihon.injekt.patchInjekt()
             Injekt.addSingleton(app)
             Injekt.addSingletonFactory { Json { ignoreUnknownKeys = true; explicitNulls = false } }
             Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
