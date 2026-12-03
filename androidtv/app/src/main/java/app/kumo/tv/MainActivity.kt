@@ -46,8 +46,7 @@ sealed class Route {
     data class Show(val id: Int, val ep: Int? = null, val choose: Boolean = false) : Route()
     data class Watch(val id: Int, val ep: Int, val auto: Boolean) : Route()
     data class Player(val session: PlaySession) : Route()
-    data object Addons : Route()
-    data class CsRepo(val url: String) : Route()
+    data object Repos : Route()
     data object Stats : Route()
     data object LinkAniList : Route()
     data class Related(val id: Int) : Route()
@@ -85,8 +84,7 @@ class MainActivity : ComponentActivity() {
                         is Route.Show -> androidx.compose.runtime.key(r.id) { ShowScreen(r.id, r.ep, r.choose) }
                         is Route.Watch -> WatchScreen(r)
                         is Route.Player -> PlayerScreen(r.session)
-                        Route.Addons -> AddonsScreen()
-                        is Route.CsRepo -> CsRepoScreen(r.url)
+                        Route.Repos -> ReposScreen()
                         Route.Calendar -> CalendarScreen()
                         Route.Stats -> StatsScreen()
                         Route.LinkAniList -> LinkAniListScreen()
@@ -139,13 +137,13 @@ class MainActivity : ComponentActivity() {
         AniListSync.flush()
     }
 
-    /** Lets a long add-on link be sent over ADB instead of typed with the remote. */
+    /** Lets a long repo link be sent over ADB instead of typed with the remote. */
     private fun addFromIntent(intent: android.content.Intent?) {
-        val url = intent?.getStringExtra("addon") ?: return
+        val url = intent?.getStringExtra("repo") ?: return
         lifecycleScope.launch {
-            runCatching { Addons.install(url) }
-                .onSuccess { a -> Store.addons.removeAll { it.url == a.url }; Store.addons.add(a); Store.saveAddons(); Toast.makeText(this@MainActivity, "Added ${a.name}", Toast.LENGTH_LONG).show() }
-                .onFailure { Toast.makeText(this@MainActivity, it.message ?: "Couldn't add that add-on", Toast.LENGTH_LONG).show() }
+            runCatching { CloudStream.addRepo(url) }
+                .onSuccess { r -> ExtUi.available = null; Toast.makeText(this@MainActivity, "Added ${r.name}", Toast.LENGTH_LONG).show() }
+                .onFailure { Toast.makeText(this@MainActivity, it.message ?: "Couldn't add that repo", Toast.LENGTH_LONG).show() }
         }
     }
 }

@@ -53,9 +53,10 @@ object CloudStream {
         val language: String,
         val types: List<String>,
         val status: Int,
+        val iconUrl: String? = null,
     ) {
         fun toJson(): JSONObject = JSONObject().put("internalName", internalName).put("name", name).put("repo", repo).put("url", url)
-            .put("version", version).put("description", description).put("language", language).put("types", JSONArray(types)).put("status", status)
+            .put("version", version).put("description", description).put("language", language).put("types", JSONArray(types)).put("status", status).put("iconUrl", iconUrl ?: JSONObject.NULL)
 
         companion object {
             fun parse(o: JSONObject, repo: String) = Ext(
@@ -68,6 +69,8 @@ object CloudStream {
                 language = o.str("language") ?: "",
                 types = o.optJSONArray("tvTypes").strings(),
                 status = o.int("status") ?: 1,
+                // Repos often use a "%size%" placeholder that CloudStream fills in.
+                iconUrl = o.str("iconUrl")?.replace("%size%", "128"),
             )
         }
     }
@@ -153,6 +156,13 @@ object CloudStream {
                     .onFailure { Log.w(TAG, "plugin list failed: ${it.message}") }.getOrDefault(emptyList())
             }
         }.flatMap { it.await() }.filter { it.url.isNotEmpty() && it.internalName.isNotEmpty() }.distinctBy { it.internalName }
+    }
+
+    /** Every plugin from every repo, the newest version of each. */
+    suspend fun allPlugins(): List<Ext> = coroutineScope {
+        repos.toList().map { r -> async { runCatching { plugins(r) }.getOrDefault(emptyList()) } }
+            .flatMap { it.await() }
+            .groupBy { it.internalName }.values.map { list -> list.maxBy { it.version } }
     }
 
     // ---- install and load ----

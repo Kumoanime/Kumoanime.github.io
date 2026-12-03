@@ -57,6 +57,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
@@ -132,7 +133,7 @@ object HomeData {
     var focusedRow by mutableIntStateOf(0)
     val contentFocus = FocusRequester()
     val accountFocus = FocusRequester()
-    val dockFocus = List(4) { FocusRequester() }
+    val dockFocus = List(5) { FocusRequester() }
     val rowKeys = HashMap<Int, List<String>>()
     val rowStates = HashMap<Int, LazyListState>()
     var moving = false
@@ -167,7 +168,7 @@ object HomeData {
 
 private val Tabs = listOf(
     "Home" to Icons.Filled.Home, "Search" to Icons.Filled.Search,
-    "Watching" to Icons.Filled.Favorite, "Settings" to Icons.Filled.Settings,
+    "Watching" to Icons.Filled.Favorite, "Extensions" to Icons.Filled.Build, "Settings" to Icons.Filled.Settings,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -220,6 +221,7 @@ fun TabsScreen() {
                 0 -> HomeScreen()
                 1 -> SearchScreen()
                 2 -> WatchingScreen()
+                3 -> ExtensionsScreen()
                 else -> SettingsScreen()
             }
         }
@@ -659,139 +661,6 @@ fun WatchingScreen() {
     }
 }
 
-@Composable
-fun AddonsScreen() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val v = Store.addonVersion
-    val list = remember(v) { Store.addons.toList() }
-    LaunchedEffect(Unit) { if (Nav.restore == null) Nav.restore = if (list.isEmpty()) "addons:qr" else "addons:first" }
-    Row(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { KText("Add-ons", 26, bold = true, modifier = Modifier.padding(bottom = 6.dp)) }
-        if (list.isEmpty()) item { KText("Add-ons supply the episodes Kumo can play.", 14, Muted, modifier = Modifier.padding(top = 8.dp)) }
-        itemsIndexed(list, key = { _, a -> a.url }) { i, a ->
-            Tile(Modifier.fillMaxWidth(), focusKey = if (i == 0) "addons:first" else null, radius = 8.dp, grow = 1.01f, background = Surface, onClick = {
-                pick(context, a.name, listOf(if (a.enabled) "Turn off" else "Turn on", "Remove")) { choice ->
-                    if (choice == 0) { a.enabled = !a.enabled; Store.saveAddons() }
-                    else {
-                        // Move focus first, or it falls back to the side menu and changes tab.
-                        Nav.restore = "addons:qr"
-                        scope.launch { withFrameNanos { }; withFrameNanos { }; Store.addons.remove(a); Store.saveAddons() }
-                    }
-                }
-            }) {
-                Column(Modifier.padding(14.dp)) {
-                    KText(a.name + if (a.enabled) "" else "  (off)", 16, bold = true, lines = 1)
-                    KText(a.description, 13, Muted, lines = 2)
-                }
-            }
-        }
-        val cs = CloudStream.version
-        val repos = CloudStream.repos.toList()
-        val exts = CloudStream.installed.toList()
-        if (repos.isNotEmpty() || exts.isNotEmpty()) item(key = "cs:head$cs") {
-            KText("CloudStream", 20, bold = true, modifier = Modifier.padding(top = 18.dp))
-            KText("Only add repos you trust: a plugin runs inside Kumo.", 13, Muted)
-        }
-        itemsIndexed(repos, key = { _, r -> "repo:" + r.url }) { i, r ->
-            Tile(Modifier.fillMaxWidth(), focusKey = if (list.isEmpty() && i == 0) "addons:first" else null, radius = 8.dp, grow = 1.01f, background = Surface, onClick = { Nav.push(Route.CsRepo(r.url)) }) {
-                Column(Modifier.padding(14.dp)) {
-                    KText(r.name + "  ·  repo", 16, bold = true, lines = 1)
-                    KText(r.description.ifEmpty { "Open to pick plugins" }, 13, Muted, lines = 2)
-                }
-            }
-        }
-        itemsIndexed(exts, key = { _, e -> "ext:" + e.ext.internalName }) { _, e ->
-            Tile(Modifier.fillMaxWidth(), radius = 8.dp, grow = 1.01f, background = Surface, onClick = {
-                pick(context, e.ext.name, listOf(if (e.enabled) "Turn off" else "Turn on", "Remove")) { choice ->
-                    if (choice == 0) CloudStream.toggle(e)
-                    else { Nav.restore = "addons:qr"; scope.launch { withFrameNanos { }; withFrameNanos { }; CloudStream.remove(e) } }
-                }
-            }) {
-                Column(Modifier.padding(14.dp)) {
-                    val state = when { e.failed != null -> "  (didn't load: ${e.failed})"; !e.enabled -> "  (off)"; else -> "" }
-                    KText(e.ext.name + state, 16, bold = true, lines = 1)
-                    KText(listOf(e.ext.language.uppercase(), e.ext.types.joinToString(", "), e.ext.description).filter { it.isNotBlank() }.joinToString("  ·  "), 13, Muted, lines = 2)
-                }
-            }
-        }
-    }
-    Column(Modifier.width(290.dp).padding(top = 40.dp, end = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        KText("Add from your phone", 16, bold = true)
-        // Holds focus only: with no add-ons listed, nothing else on this page can take it.
-        Tile(focusKey = "addons:qr", grow = 1f, outline = false, onClick = {}) {
-            PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your add-on or CloudStream repo links. Your phone needs to be on the same WiFi as this TV.")
-        }
-    }
-    }
-}
-
-private fun isAnimeExt(e: CloudStream.Ext) = e.types.any { it == "Anime" || it == "AnimeMovie" || it == "OVA" }
-
-/** One CloudStream repo: install, update or remove its plugins. Anime plugins are listed first. */
-@Composable
-fun CsRepoScreen(url: String) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val repo = remember(url) { CloudStream.repos.firstOrNull { it.url == url } }
-    var list by remember { mutableStateOf<List<CloudStream.Ext>?>(null) }
-    var note by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf<String?>(null) }
-    val v = CloudStream.version
-    LaunchedEffect(url) {
-        if (Nav.restore == null) Nav.restore = "cs:remove"
-        if (repo == null) { Nav.pop(); return@LaunchedEffect }
-        runCatching { CloudStream.plugins(repo) }
-            .onSuccess { l -> list = l.sortedWith(compareBy<CloudStream.Ext>({ !isAnimeExt(it) }, { it.status == 0 }, { it.name.lowercase() })) }
-            .onFailure { note = "Couldn't read this repo: ${it.message}"; list = emptyList() }
-    }
-    if (repo == null) return
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            KText(repo.name, 26, bold = true)
-            if (repo.description.isNotBlank()) KText(repo.description, 14, Muted, lines = 2)
-        }
-        item {
-            KButton("Remove this repo", focusKey = "cs:remove") { CloudStream.removeRepo(repo); Nav.pop() }
-        }
-        note?.let { n -> item { KText(n, 14, Orange) } }
-        if (list == null) item { KText("Loading plugins…", 14, Muted) }
-        itemsIndexed(list.orEmpty(), key = { _, e -> e.internalName }) { _, e ->
-            val inst = remember(v, e.internalName) { CloudStream.installed.firstOrNull { it.ext.internalName == e.internalName } }
-            val state = when {
-                busy == e.internalName -> "Installing…"
-                inst == null -> if (e.status == 0) "Down" else "Install"
-                inst.ext.version < e.version -> "Update"
-                inst.failed != null -> "Didn't load"
-                else -> "Installed"
-            }
-            Tile(Modifier.fillMaxWidth(), radius = 8.dp, grow = 1.01f, background = Surface, onClick = {
-                if (busy != null) return@Tile
-                if (inst == null || inst.ext.version < e.version) {
-                    busy = e.internalName
-                    scope.launch {
-                        runCatching { CloudStream.install(e) }
-                            .onSuccess { note = CloudStream.installed.firstOrNull { it.ext.internalName == e.internalName }?.failed?.let { f -> "${e.name} was saved but didn't load ($f)." } }
-                            .onFailure { note = "Couldn't install ${e.name}: ${it.message}" }
-                        busy = null
-                    }
-                } else pick(context, e.name, listOf(if (inst.enabled) "Turn off" else "Turn on", "Remove")) { choice ->
-                    if (choice == 0) CloudStream.toggle(inst) else CloudStream.remove(inst)
-                }
-            }) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        KText(e.name, 16, bold = true, lines = 1)
-                        KText(listOf(e.language.uppercase(), e.types.joinToString(", "), e.description).filter { it.isNotBlank() }.joinToString("  ·  "), 13, Muted, lines = 2)
-                    }
-                    KText(state, 14, if (state == "Installed") Muted else Orange, bold = true)
-                }
-            }
-        }
-    }
-}
-
 private fun countdown(ms: Long): String {
     val minutes = (ms / 60_000).coerceAtLeast(0)
     return when {
@@ -861,7 +730,6 @@ fun CalendarScreen() {
 @Composable
 fun SettingsScreen() {
     Store.version  // Redraws the toggles when a setting changes.
-    val addonCount = Store.addonVersion.let { Store.addons.size }
     Column(Modifier.fillMaxSize().padding(start = 40.dp, end = 80.dp, top = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         KText("Settings", 26, bold = true)
         KText("Playback", 15, Muted, bold = true, modifier = Modifier.padding(top = 14.dp))
@@ -877,10 +745,9 @@ fun SettingsScreen() {
             KButton("Size: ${SubSizes[Store.subSize]}", focusKey = "set:subsize") { Store.subSize = (Store.subSize + 1) % SubSizes.size }
             KButton(if (Store.subHigh) "Position: Higher" else "Position: Bottom", focusKey = "set:subpos") { Store.subHigh = !Store.subHigh }
         }
-        KText("Add-ons and devices", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KButton(if (addonCount == 1) "Add-ons  ·  1 installed" else "Add-ons  ·  $addonCount installed", focusKey = "set:addons") { Nav.push(Route.Addons) }
-            if (AniListSync.CLIENT_ID != 0) KButton(Store.aniListName?.let { "AniList  ·  $it" } ?: "Link AniList", focusKey = "set:anilist") { Nav.push(Route.LinkAniList) }
+        if (AniListSync.CLIENT_ID != 0) {
+            KText("Devices", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
+            KButton(Store.aniListName?.let { "AniList  ·  $it" } ?: "Link AniList", focusKey = "set:anilist") { Nav.push(Route.LinkAniList) }
         }
     }
 }
@@ -1164,7 +1031,6 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
         sources.media = m
         val ids = AniList.showIds(m)
         sources.ids = ids
-        launch { sources.subtitles = Addons.subtitles(Store.addons, ids, ep, m.isMovie) }
         val add: (Pair<Addon, List<Stream>>) -> Unit = { (addon, list) ->
             list.forEach { s ->
                 val audio = StreamLogic.audio(s)
@@ -1172,11 +1038,8 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
                 sources.rows.add(StreamRow(addon, s, audio, sources.rows.size))
             }
         }
-        // Stremio add-ons and CloudStream plugins are asked at the same time.
-        kotlinx.coroutines.coroutineScope {
-            launch { Addons.streams(Store.addons, ids, ep, m.isMovie).collect(add) }
-            launch { runCatching { CloudStream.streams(m, ep).collect(add) } }
-        }
+        // Sources come only from the user's extensions (Stremio add-ons are no longer used).
+        runCatching { CloudStream.streams(m, ep).collect(add) }
         sources.done = true
     }
     return sources
@@ -1221,7 +1084,7 @@ private fun BoxScope.EpisodeDock(m: Media, ep: Int, onClose: () -> Unit) {
             KText(if (m.isMovie) m.title else "Episode $ep", 16, bold = true, lines = 1, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
             KText(
                 when {
-                    Store.addons.none { it.enabled } -> "Add an add-on first, in Settings."
+                    CloudStream.installed.none { it.enabled } -> "Install an extension first, in Extensions."
                     sources.failed -> "Couldn't load this episode."
                     sources.done && sources.rows.isEmpty() -> "No sources found."
                     else -> chosen?.let { c -> "Starting ${kinds.first { it.first == c }.second}…" } ?: "Choose how to watch"
