@@ -169,6 +169,9 @@ object ExtUi {
     var note by mutableStateOf<String?>(null)
     var busy by mutableStateOf<String?>(null)
 
+    /** Installs outlive the row that started them: an installed row leaves the Available list. */
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+
     suspend fun loadAvailable(force: Boolean = false) {
         if (loading || (available != null && !force)) return
         loading = true
@@ -234,7 +237,6 @@ private fun RoundButton(icon: ImageVector, label: String, bg: Color, focusKey: S
 @Composable
 private fun ExtRow(e: ExtEntry, installed: ExtInstalled?, available: ExtEntry?, first: Boolean) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
     val update = installed != null && available != null && available.code > installed.entry.code
     Row(
@@ -269,7 +271,7 @@ private fun ExtRow(e: ExtEntry, installed: ExtInstalled?, available: ExtEntry?, 
         fun installNow(target: ExtEntry, verb: String) {
             if (ExtUi.busy != null) return
             ExtUi.busy = e.id
-            scope.launch {
+            ExtUi.scope.launch {
                 runCatching { Exts.install(target) }
                     .onSuccess { ExtUi.note = Exts.failedAfterInstall(target)?.let { f -> "${e.name} was ${verb}ed but didn't load ($f)." } ?: "${verb.replaceFirstChar { it.uppercase() }}ed ${e.name}." }
                     .onFailure { ExtUi.note = "Couldn't $verb ${e.name}: ${it.message}" }
@@ -296,7 +298,11 @@ fun ExtensionsScreen() {
     val v = Exts.version
     val installed = remember(v) { Exts.installed() }
     val repoCount = remember(v) { Exts.repos().size }
-    LaunchedEffect(Unit) { if (Nav.restore == null) Nav.restore = if (installed.isEmpty()) "ext:tab0" else "ext:first" }
+    LaunchedEffect(Unit) {
+        if (Nav.restore == null) Nav.restore = "ext:tab0"
+        // Load what's installed now, so one that can't load says so here rather than at play time.
+        ExtUi.scope.launch { runCatching { CloudStream.ensureLoaded(); Aniyomi.ensureLoaded() } }
+    }
     LaunchedEffect(ExtUi.tab, v) {
         // The Available list also tells Installed which plugins have updates.
         if (repoCount > 0) runCatching { ExtUi.loadAvailable() }.onFailure { ExtUi.note = "Couldn't read your repos: ${it.message}" }
