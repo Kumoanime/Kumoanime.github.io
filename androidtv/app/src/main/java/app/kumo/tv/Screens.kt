@@ -687,14 +687,108 @@ fun AddonsScreen() {
                 }
             }
         }
+        val cs = CloudStream.version
+        val repos = CloudStream.repos.toList()
+        val exts = CloudStream.installed.toList()
+        if (repos.isNotEmpty() || exts.isNotEmpty()) item(key = "cs:head$cs") {
+            KText("CloudStream", 20, bold = true, modifier = Modifier.padding(top = 18.dp))
+            KText("Only add repos you trust: a plugin runs inside Kumo.", 13, Muted)
+        }
+        itemsIndexed(repos, key = { _, r -> "repo:" + r.url }) { i, r ->
+            Tile(Modifier.fillMaxWidth(), focusKey = if (list.isEmpty() && i == 0) "addons:first" else null, radius = 8.dp, grow = 1.01f, background = Surface, onClick = { Nav.push(Route.CsRepo(r.url)) }) {
+                Column(Modifier.padding(14.dp)) {
+                    KText(r.name + "  ·  repo", 16, bold = true, lines = 1)
+                    KText(r.description.ifEmpty { "Open to pick plugins" }, 13, Muted, lines = 2)
+                }
+            }
+        }
+        itemsIndexed(exts, key = { _, e -> "ext:" + e.ext.internalName }) { _, e ->
+            Tile(Modifier.fillMaxWidth(), radius = 8.dp, grow = 1.01f, background = Surface, onClick = {
+                pick(context, e.ext.name, listOf(if (e.enabled) "Turn off" else "Turn on", "Remove")) { choice ->
+                    if (choice == 0) CloudStream.toggle(e)
+                    else { Nav.restore = "addons:qr"; scope.launch { withFrameNanos { }; withFrameNanos { }; CloudStream.remove(e) } }
+                }
+            }) {
+                Column(Modifier.padding(14.dp)) {
+                    val state = when { e.failed != null -> "  (didn't load: ${e.failed})"; !e.enabled -> "  (off)"; else -> "" }
+                    KText(e.ext.name + state, 16, bold = true, lines = 1)
+                    KText(listOf(e.ext.language.uppercase(), e.ext.types.joinToString(", "), e.ext.description).filter { it.isNotBlank() }.joinToString("  ·  "), 13, Muted, lines = 2)
+                }
+            }
+        }
     }
     Column(Modifier.width(290.dp).padding(top = 40.dp, end = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         KText("Add from your phone", 16, bold = true)
         // Holds focus only: with no add-ons listed, nothing else on this page can take it.
         Tile(focusKey = "addons:qr", grow = 1f, outline = false, onClick = {}) {
-            PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your add-on links. Your phone needs to be on the same WiFi as this TV.")
+            PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your add-on or CloudStream repo links. Your phone needs to be on the same WiFi as this TV.")
         }
     }
+    }
+}
+
+private fun isAnimeExt(e: CloudStream.Ext) = e.types.any { it == "Anime" || it == "AnimeMovie" || it == "OVA" }
+
+/** One CloudStream repo: install, update or remove its plugins. Anime plugins are listed first. */
+@Composable
+fun CsRepoScreen(url: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember(url) { CloudStream.repos.firstOrNull { it.url == url } }
+    var list by remember { mutableStateOf<List<CloudStream.Ext>?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    val v = CloudStream.version
+    LaunchedEffect(url) {
+        if (Nav.restore == null) Nav.restore = "cs:remove"
+        if (repo == null) { Nav.pop(); return@LaunchedEffect }
+        runCatching { CloudStream.plugins(repo) }
+            .onSuccess { l -> list = l.sortedWith(compareBy<CloudStream.Ext>({ !isAnimeExt(it) }, { it.status == 0 }, { it.name.lowercase() })) }
+            .onFailure { note = "Couldn't read this repo: ${it.message}"; list = emptyList() }
+    }
+    if (repo == null) return
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            KText(repo.name, 26, bold = true)
+            if (repo.description.isNotBlank()) KText(repo.description, 14, Muted, lines = 2)
+        }
+        item {
+            KButton("Remove this repo", focusKey = "cs:remove") { CloudStream.removeRepo(repo); Nav.pop() }
+        }
+        note?.let { n -> item { KText(n, 14, Orange) } }
+        if (list == null) item { KText("Loading plugins…", 14, Muted) }
+        itemsIndexed(list.orEmpty(), key = { _, e -> e.internalName }) { _, e ->
+            val inst = remember(v, e.internalName) { CloudStream.installed.firstOrNull { it.ext.internalName == e.internalName } }
+            val state = when {
+                busy == e.internalName -> "Installing…"
+                inst == null -> if (e.status == 0) "Down" else "Install"
+                inst.ext.version < e.version -> "Update"
+                inst.failed != null -> "Didn't load"
+                else -> "Installed"
+            }
+            Tile(Modifier.fillMaxWidth(), radius = 8.dp, grow = 1.01f, background = Surface, onClick = {
+                if (busy != null) return@Tile
+                if (inst == null || inst.ext.version < e.version) {
+                    busy = e.internalName
+                    scope.launch {
+                        runCatching { CloudStream.install(e) }
+                            .onSuccess { note = CloudStream.installed.firstOrNull { it.ext.internalName == e.internalName }?.failed?.let { f -> "${e.name} was saved but didn't load ($f)." } }
+                            .onFailure { note = "Couldn't install ${e.name}: ${it.message}" }
+                        busy = null
+                    }
+                } else pick(context, e.name, listOf(if (inst.enabled) "Turn off" else "Turn on", "Remove")) { choice ->
+                    if (choice == 0) CloudStream.toggle(inst) else CloudStream.remove(inst)
+                }
+            }) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        KText(e.name, 16, bold = true, lines = 1)
+                        KText(listOf(e.language.uppercase(), e.types.joinToString(", "), e.description).filter { it.isNotBlank() }.joinToString("  ·  "), 13, Muted, lines = 2)
+                    }
+                    KText(state, 14, if (state == "Installed") Muted else Orange, bold = true)
+                }
+            }
+        }
     }
 }
 
@@ -1071,12 +1165,17 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
         val ids = AniList.showIds(m)
         sources.ids = ids
         launch { sources.subtitles = Addons.subtitles(Store.addons, ids, ep, m.isMovie) }
-        Addons.streams(Store.addons, ids, ep, m.isMovie).collect { (addon, list) ->
+        val add: (Pair<Addon, List<Stream>>) -> Unit = { (addon, list) ->
             list.forEach { s ->
                 val audio = StreamLogic.audio(s)
                 android.util.Log.d("KumoPlay", "source ${System.currentTimeMillis() % 100000} $audio ${"${s.name} | ${s.title} | ${s.filename}".replace('\n', ' ').take(160)}")
                 sources.rows.add(StreamRow(addon, s, audio, sources.rows.size))
             }
+        }
+        // Stremio add-ons and CloudStream plugins are asked at the same time.
+        kotlinx.coroutines.coroutineScope {
+            launch { Addons.streams(Store.addons, ids, ep, m.isMovie).collect(add) }
+            launch { runCatching { CloudStream.streams(m, ep).collect(add) } }
         }
         sources.done = true
     }

@@ -76,13 +76,28 @@ private fun clock(sec: Double): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+private const val KUMO_AGENT = "Kumo/1.0 (Android TV)"
+
+/** One per player, so each source can bring its own request headers. */
+@UnstableApi
+private val httpFactories = java.util.WeakHashMap<ExoPlayer, DefaultHttpDataSource.Factory>()
+
+/** CloudStream links often only answer with the Referer or User-Agent their site gave. */
+@OptIn(UnstableApi::class)
+private fun useHeaders(player: ExoPlayer, headers: Map<String, String>) {
+    val http = httpFactories[player] ?: return
+    val agent = headers.entries.firstOrNull { it.key.equals("user-agent", true) }?.value
+    http.setUserAgent(agent ?: KUMO_AGENT)
+    http.setDefaultRequestProperties(headers.filterKeys { !it.equals("user-agent", true) })
+}
+
 @OptIn(UnstableApi::class)
 private fun buildPlayer(context: android.content.Context): ExoPlayer {
     val http = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(25_000)
         .setReadTimeoutMs(25_000)
-        .setUserAgent("Kumo/1.0 (Android TV)")
+        .setUserAgent(KUMO_AGENT)
     // Small buffers: this TV has 1.4 GB of memory and a 32-bit system.
     val load = DefaultLoadControl.Builder()
         .setBufferDurationsMs(12_000, 30_000, 1_500, 4_000)
@@ -93,14 +108,17 @@ private fun buildPlayer(context: android.content.Context): ExoPlayer {
         .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(http))
         .setLoadControl(load)
         .setSeekForwardIncrementMs(10_000)
-        .build()
+        .build().also { httpFactories[it] = http }
 }
 
 @OptIn(UnstableApi::class)
 private fun itemFor(s: Stream, id: String, extra: List<Subtitle>): MediaItem {
     val url = s.url ?: ""
     val b = MediaItem.Builder().setUri(url).setMediaId(id)
-    if (url.substringBefore('?').lowercase().endsWith(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+    when {
+        s.dash -> b.setMimeType(MimeTypes.APPLICATION_MPD)
+        s.hls || url.substringBefore('?').lowercase().endsWith(".m3u8") -> b.setMimeType(MimeTypes.APPLICATION_M3U8)
+    }
     val subs = (s.subtitles + extra).distinctBy { it.url }.take(20).map { sub ->
         val path = sub.url.lowercase()
         val mime = when {
@@ -235,6 +253,7 @@ fun PlayerScreen(session: PlaySession) {
         val t = saved?.optDouble("t", 0.0) ?: 0.0
         val d = saved?.optDouble("d", 0.0) ?: 0.0
         val startMs = if (t > 0 && d > 0 && t / d < 0.92) (t * 1000).toLong() else 0L
+        useHeaders(player, row.stream.headers)
         player.setMediaItem(itemFor(row.stream, key, session.subtitles), startMs)
         player.playWhenReady = true
         player.prepare()

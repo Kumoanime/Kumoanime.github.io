@@ -111,12 +111,16 @@ class PairServer(private val token: String, private val mode: PairMode, private 
             notes.add(result.fold({ "Logged in as $email." }, { "Login failed: ${it.message}" }))
         }
         if (mode == PairMode.ADDONS) form["addons"].orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
-            val result = runCatching {
+            // A link is a Stremio add-on or a CloudStream repo; try the likelier kind first.
+            val asRepo = suspend { CloudStream.addRepo(line).let { "Added the CloudStream repo ${it.name}. Pick its plugins on the TV." } }
+            val asAddon = suspend {
                 val a = Addons.install(line)
                 withContext(Dispatchers.Main) { Store.addons.removeAll { it.url == a.url }; Store.addons.add(a); Store.saveAddons() }
-                a
+                "Added ${a.name}."
             }
-            notes.add(result.fold({ "Added ${it.name}." }, { "Couldn't add that link: ${it.message}" }))
+            val first = runCatching { if (CloudStream.looksLikeRepo(line)) asRepo() else asAddon() }
+            val result = if (first.isSuccess || CloudStream.looksLikeRepo(line)) first else runCatching { asRepo() }.let { if (it.isSuccess) it else first }
+            notes.add(result.fold({ it }, { "Couldn't add that link: ${it.message}" }))
         }
         val code = form["token"]?.trim().orEmpty()
         if (mode == PairMode.ANILIST && code.isNotEmpty()) {
@@ -144,7 +148,7 @@ class PairServer(private val token: String, private val mode: PairMode, private 
 <label>2. Copy the code it shows, then paste it here<textarea name="token" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
     else if (mode == PairMode.LOGIN) """<h2>Kumo account</h2><label>Email<input name="email" type="email" autocomplete="username" autocapitalize="none"></label>
 <label>Password<input name="password" type="password" autocomplete="current-password"></label>"""
-    else """<h2>Add-ons</h2><label>Paste add-on links, one per line<textarea name="addons" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
+    else """<h2>Add-ons</h2><label>Paste add-on links or CloudStream repo links, one per line<textarea name="addons" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
 
     private fun page(note: String, k: String): String {
         val form = if (k.isEmpty()) "" else """

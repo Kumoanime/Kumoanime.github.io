@@ -124,6 +124,7 @@ object StreamLogic {
     }
 
     fun audio(s: Stream): Audio {
+        s.audioHint?.let { return it }
         val t = "${s.name ?: ""} ${s.title ?: ""} ${s.description ?: ""} ${s.filename ?: ""}"
         return when {
             has("(?<![a-z])dub(bed|s)?(?![a-z])|(?<![a-z])dual(?![a-z])|multi[- ]?audio|(?<![a-z])eng?(lish)? ?[+&/] ?(ja|jp|jpn|jap|japanese)(?![a-z])|(?<![a-z])(ja|jp|jpn|jap|japanese) ?[+&/] ?eng?(lish)?(?![a-z])|(?<![a-z])eng(lish)?[ ._-]?audio", t) -> Audio.DUB

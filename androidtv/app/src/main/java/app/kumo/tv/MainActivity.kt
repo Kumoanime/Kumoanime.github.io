@@ -29,6 +29,7 @@ class KumoApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        CloudStream.init(this)
     }
 
     // This TV has little memory, so artwork stays small and uncrossfaded.
@@ -46,6 +47,7 @@ sealed class Route {
     data class Watch(val id: Int, val ep: Int, val auto: Boolean) : Route()
     data class Player(val session: PlaySession) : Route()
     data object Addons : Route()
+    data class CsRepo(val url: String) : Route()
     data object Stats : Route()
     data object LinkAniList : Route()
     data class Related(val id: Int) : Route()
@@ -84,6 +86,7 @@ class MainActivity : ComponentActivity() {
                         is Route.Watch -> WatchScreen(r)
                         is Route.Player -> PlayerScreen(r.session)
                         Route.Addons -> AddonsScreen()
+                        is Route.CsRepo -> CsRepoScreen(r.url)
                         Route.Calendar -> CalendarScreen()
                         Route.Stats -> StatsScreen()
                         Route.LinkAniList -> LinkAniListScreen()

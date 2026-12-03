@@ -23,6 +23,7 @@ data class Media(
     val synopsis: String?,
     val nextEpisode: Int?,
     val trailer: String? = null,
+    val romaji: String? = null,
 ) {
     val route get() = "#/a/$id"
     val isMovie get() = format == "MOVIE"
@@ -53,6 +54,7 @@ data class Media(
                 synopsis = o.str("description")?.let(::stripHtml),
                 nextEpisode = o.optJSONObject("nextAiringEpisode")?.int("episode"),
                 trailer = o.optJSONObject("trailer")?.takeIf { it.str("site") == "youtube" }?.str("id"),
+                romaji = title?.str("romaji"),
             )
         }
     }
@@ -84,6 +86,12 @@ data class Stream(
     val url: String?,
     val filename: String?,
     val subtitles: List<Subtitle>,
+    /** Request headers the link needs (CloudStream links often need a Referer). */
+    val headers: Map<String, String> = emptyMap(),
+    /** Sub or dub when the source says so itself, instead of guessing from the name. */
+    val audioHint: Audio? = null,
+    val hls: Boolean = false,
+    val dash: Boolean = false,
 ) {
     val label get() = name?.replace("\n", " ") ?: "Source"
     val detail get() = (title ?: description ?: filename ?: "").replace("\n", " · ")
