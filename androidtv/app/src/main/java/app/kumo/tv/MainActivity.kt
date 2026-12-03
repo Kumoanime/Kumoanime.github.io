@@ -30,6 +30,7 @@ class KumoApp : Application(), ImageLoaderFactory {
         super.onCreate()
         Store.init(this)
         CloudStream.init(this)
+        Aniyomi.init(this)
     }
 
     // This TV has little memory, so artwork stays small and uncrossfaded.
@@ -141,7 +142,7 @@ class MainActivity : ComponentActivity() {
     private fun addFromIntent(intent: android.content.Intent?) {
         val url = intent?.getStringExtra("repo") ?: return
         lifecycleScope.launch {
-            runCatching { CloudStream.addRepo(url) }
+            runCatching { Exts.addRepo(url) }
                 .onSuccess { r -> ExtUi.available = null; Toast.makeText(this@MainActivity, "Added ${r.name}", Toast.LENGTH_LONG).show() }
                 .onFailure { Toast.makeText(this@MainActivity, it.message ?: "Couldn't add that repo", Toast.LENGTH_LONG).show() }
         }

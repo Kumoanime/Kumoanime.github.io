@@ -1039,7 +1039,7 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
             }
         }
         // Sources come only from the user's extensions (Stremio add-ons are no longer used).
-        runCatching { CloudStream.streams(m, ep).collect(add) }
+        runCatching { Exts.streams(m, ep).collect(add) }
         sources.done = true
     }
     return sources
@@ -1084,7 +1084,7 @@ private fun BoxScope.EpisodeDock(m: Media, ep: Int, onClose: () -> Unit) {
             KText(if (m.isMovie) m.title else "Episode $ep", 16, bold = true, lines = 1, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
             KText(
                 when {
-                    CloudStream.installed.none { it.enabled } -> "Install an extension first, in Extensions."
+                    !Exts.anyEnabled() -> "Install an extension first, in Extensions."
                     sources.failed -> "Couldn't load this episode."
                     sources.done && sources.rows.isEmpty() -> "No sources found."
                     else -> chosen?.let { c -> "Starting ${kinds.first { it.first == c }.second}…" } ?: "Choose how to watch"

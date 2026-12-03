@@ -111,8 +111,8 @@ class PairServer(private val token: String, private val mode: PairMode, private 
             notes.add(result.fold({ "Logged in as $email." }, { "Login failed: ${it.message}" }))
         }
         if (mode == PairMode.ADDONS) form["addons"].orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
-            val result = runCatching { CloudStream.addRepo(line).also { ExtUi.available = null } }
-            notes.add(result.fold({ "Added the repo ${it.name}. Install its extensions on the TV, under Available." }, { "Couldn't add that link: ${it.message}" }))
+            val result = runCatching { Exts.addRepo(line).also { ExtUi.available = null } }
+            notes.add(result.fold({ "Added the ${it.kind.label} repo ${it.name}. Install its extensions on the TV, under Available." }, { "Couldn't add that link: ${it.message}" }))
         }
         val code = form["token"]?.trim().orEmpty()
         if (mode == PairMode.ANILIST && code.isNotEmpty()) {
@@ -140,7 +140,7 @@ class PairServer(private val token: String, private val mode: PairMode, private 
 <label>2. Copy the code it shows, then paste it here<textarea name="token" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
     else if (mode == PairMode.LOGIN) """<h2>Kumo account</h2><label>Email<input name="email" type="email" autocomplete="username" autocapitalize="none"></label>
 <label>Password<input name="password" type="password" autocomplete="current-password"></label>"""
-    else """<h2>Extension repos</h2><label>Paste CloudStream repo links, one per line<textarea name="addons" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
+    else """<h2>Extension repos</h2><label>Paste CloudStream or Aniyomi repo links, one per line<textarea name="addons" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
 
     private fun page(note: String, k: String): String {
         val form = if (k.isEmpty()) "" else """

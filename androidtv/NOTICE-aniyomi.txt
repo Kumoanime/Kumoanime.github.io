@@ -1,0 +1,5 @@
+The code under androidtv/app/src/main/java/eu/kanade, tachiyomi and mihon is
+adapted from Aniyomi (https://github.com/aniyomiorg/aniyomi), licensed under the
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+Kumo changes: settings, DNS-over-HTTPS, Cloudflare solving and torrent support
+were removed; logging uses android.util.Log.

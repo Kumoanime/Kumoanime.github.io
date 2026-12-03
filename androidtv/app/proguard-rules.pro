@@ -15,3 +15,12 @@
 -keep class com.grack.** { *; }
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod,RuntimeVisible*Annotations,Exceptions,SourceFile,LineNumberTable
 -dontwarn **
+# Aniyomi extensions are loaded at run time and use these by name too.
+-keep class eu.kanade.** { *; }
+-keep class tachiyomi.** { *; }
+-keep class mihon.** { *; }
+-keep class uy.kohesive.** { *; }
+-keep class rx.** { *; }
+-keep class fi.iki.elonen.** { *; }
+-keep class app.cash.quickjs.** { *; }
+-keep class androidx.preference.** { *; }

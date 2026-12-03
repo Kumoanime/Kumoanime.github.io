@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -66,12 +67,107 @@ private val AdultInk = Color(0xFFC0501C)
 private val DeleteBg = Color(0xFFE9A39C)
 private val SettingsBg = Color(0xFFBCB8DB)
 
+enum class ExtKind(val label: String, val color: Color) {
+    CLOUDSTREAM("CloudStream", Color(0xFF3D8BFF)),
+    ANIYOMI("Aniyomi", Color(0xFF8C6CFF)),
+}
+
+/** One extension of either kind, as the Extensions page shows it. */
+class ExtEntry(
+    val kind: ExtKind,
+    val id: String,
+    val name: String,
+    val lang: String,
+    val version: String,
+    val code: Long,
+    val adult: Boolean,
+    val anime: Boolean,
+    val down: Boolean,
+    val icon: String?,
+    val source: Any,
+)
+
+class ExtInstalled(val entry: ExtEntry, val enabled: Boolean, val failed: String?, val source: Any)
+
+class RepoEntry(val kind: ExtKind, val url: String, val name: String, val description: String, val source: Any)
+
+/** CloudStream and Aniyomi behind one face, for the page and for episode sources. */
+object Exts {
+    val version get() = CloudStream.version + Aniyomi.version
+
+    private fun entry(e: CloudStream.Ext) = ExtEntry(
+        ExtKind.CLOUDSTREAM, "cs:" + e.internalName, e.name, e.language, e.version.toString(), e.version.toLong(),
+        adult = e.types.any { it == "NSFW" }, anime = e.types.any { it == "Anime" || it == "AnimeMovie" || it == "OVA" },
+        down = e.status == 0, icon = e.iconUrl, source = e,
+    )
+
+    private fun entry(e: Aniyomi.Ext) = ExtEntry(
+        ExtKind.ANIYOMI, "ani:" + e.pkg, e.name, e.lang, e.version, e.code,
+        adult = e.nsfw, anime = true, down = false, icon = e.iconUrl, source = e,
+    )
+
+    fun installed(): List<ExtInstalled> =
+        CloudStream.installed.map { ExtInstalled(entry(it.ext), it.enabled, it.failed, it) } +
+            Aniyomi.installed.map { ExtInstalled(entry(it.ext), it.enabled, it.failed, it) }
+
+    fun repos(): List<RepoEntry> =
+        CloudStream.repos.map { RepoEntry(ExtKind.CLOUDSTREAM, it.url, it.name, it.description, it) } +
+            Aniyomi.repos.map { RepoEntry(ExtKind.ANIYOMI, it.url, it.name, "", it) }
+
+    suspend fun available(): List<ExtEntry> = kotlinx.coroutines.coroutineScope {
+        val cs = async { runCatching { CloudStream.allPlugins() }.getOrDefault(emptyList()).map { entry(it) } }
+        val ani = async { runCatching { Aniyomi.allPlugins() }.getOrDefault(emptyList()).map { entry(it) } }
+        cs.await() + ani.await()
+    }
+
+    /** Works out which kind of repo a pasted link is. */
+    suspend fun addRepo(raw: String): RepoEntry {
+        if (!CloudStream.looksLikeRepo(raw)) {
+            runCatching { Aniyomi.addRepo(raw) }.getOrNull()?.let { return RepoEntry(ExtKind.ANIYOMI, it.url, it.name, "", it) }
+        }
+        val r = runCatching { CloudStream.addRepo(raw) }.getOrElse { throw Exception("That link isn't a CloudStream or Aniyomi repo") }
+        return RepoEntry(ExtKind.CLOUDSTREAM, r.url, r.name, r.description, r)
+    }
+
+    fun removeRepo(r: RepoEntry) = when (val x = r.source) {
+        is CloudStream.Repo -> CloudStream.removeRepo(x)
+        is Aniyomi.Repo -> Aniyomi.removeRepo(x)
+        else -> Unit
+    }
+
+    suspend fun install(e: ExtEntry) = when (val x = e.source) {
+        is CloudStream.Ext -> CloudStream.install(x)
+        is Aniyomi.Ext -> Aniyomi.install(x)
+        else -> Unit
+    }
+
+    fun failedAfterInstall(e: ExtEntry): String? = installed().firstOrNull { it.entry.id == e.id }?.failed
+
+    fun remove(i: ExtInstalled) = when (val x = i.source) {
+        is CloudStream.Installed -> CloudStream.remove(x)
+        is Aniyomi.Installed -> Aniyomi.remove(x)
+        else -> Unit
+    }
+
+    fun toggle(i: ExtInstalled) = when (val x = i.source) {
+        is CloudStream.Installed -> CloudStream.toggle(x)
+        is Aniyomi.Installed -> Aniyomi.toggle(x)
+        else -> Unit
+    }
+
+    fun anyEnabled() = CloudStream.installed.any { it.enabled } || Aniyomi.installed.any { it.enabled }
+
+    /** Every enabled extension's sources for one episode, sent as each answers. */
+    fun streams(m: Media, ep: Int): kotlinx.coroutines.flow.Flow<Pair<Addon, List<Stream>>> =
+        kotlinx.coroutines.flow.merge(CloudStream.streams(m, ep), Aniyomi.streams(m, ep))
+}
+
 /** Kept outside the screen so the tab, filter and search survive leaving and coming back. */
 object ExtUi {
     var tab by mutableIntStateOf(0) // 0 installed, 1 available
-    var filter by mutableStateOf("All")
+    var filter by mutableStateOf<ExtKind?>(null)
     var query by mutableStateOf("")
-    var available by mutableStateOf<List<CloudStream.Ext>?>(null)
+    var available by mutableStateOf<List<ExtEntry>?>(null)
     var loading by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)
     var busy by mutableStateOf<String?>(null)
@@ -80,22 +176,17 @@ object ExtUi {
         if (loading || (available != null && !force)) return
         loading = true
         try {
-            available = CloudStream.allPlugins()
+            available = Exts.available()
         } finally { loading = false }
     }
 }
 
-/** Extension kinds shown as filter chips. Aniyomi joins this list when it's supported. */
-private val Kinds = listOf("All", "CloudStream")
-
 fun languageName(code: String): String {
     if (code.isBlank()) return ""
+    if (code == "all") return "MULTI"
     val name = runCatching { Locale.forLanguageTag(code).getDisplayName(Locale.ENGLISH) }.getOrNull()
     return (name?.takeIf { it.isNotBlank() && !it.equals(code, true) } ?: code).uppercase()
 }
-
-private fun isAnime(e: CloudStream.Ext) = e.types.any { it == "Anime" || it == "AnimeMovie" || it == "OVA" }
-private fun isAdult(e: CloudStream.Ext) = e.types.any { it == "NSFW" }
 
 /** A text prompt with the TV's own keyboard: Compose text fields fight the remote. */
 fun askText(context: Context, title: String, initial: String, onDone: (String) -> Unit) {
@@ -119,11 +210,11 @@ private fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun Chip(label: String, selected: Boolean, focusKey: String, onClick: () -> Unit) {
+private fun Chip(label: String, dot: Color?, selected: Boolean, focusKey: String, onClick: () -> Unit) {
     Tile(focusKey = focusKey, radius = 18.dp, grow = 1.05f, outline = false,
         background = if (selected) Lavender else Color(0x33000000), focusedBackground = Color.White, onClick = onClick) { f ->
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (label == "CloudStream") Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF3D8BFF)))
+            if (dot != null) Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(dot))
             KText(label, 14, if (f || selected) Ink else Color.White, bold = true)
         }
     }
@@ -144,64 +235,59 @@ private fun RoundButton(icon: ImageVector, label: String, bg: Color, focusKey: S
 }
 
 @Composable
-private fun ExtRow(e: CloudStream.Ext, installed: CloudStream.Installed?, available: CloudStream.Ext?, first: Boolean) {
+private fun ExtRow(e: ExtEntry, installed: ExtInstalled?, available: ExtEntry?, first: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
-    val update = installed != null && available != null && available.version > installed.ext.version
+    val update = installed != null && available != null && available.code > installed.entry.code
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (focused) RowFocus else RowBg).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Box(Modifier.size(64.dp)) {
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(if (e.iconUrl != null) Color.White else Color(0x33000000)), contentAlignment = Alignment.Center) {
-                if (e.iconUrl != null) AsyncImage(e.iconUrl, null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-                else Icon(Icons.Filled.Build, null, Modifier.size(28.dp), tint = Color.White)
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(if (e.icon != null) Color.White else Color(0x33000000)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Build, null, Modifier.size(28.dp), tint = if (e.icon != null) Color(0xFF9A96B8) else Color.White)
+                if (e.icon != null) AsyncImage(e.icon, null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
             }
             // Which kind of extension this is, like the corner mark in AnyMex.
-            Box(Modifier.align(Alignment.BottomEnd).size(18.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF3D8BFF)).border(2.dp, Ink, RoundedCornerShape(9.dp)))
+            Box(Modifier.align(Alignment.BottomEnd).size(18.dp).clip(RoundedCornerShape(9.dp)).background(e.kind.color).border(2.dp, Ink, RoundedCornerShape(9.dp)))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val state = when {
-                ExtUi.busy == e.internalName -> "  ·  installing…"
-                installed?.failed != null -> "  ·  didn't load"
+                ExtUi.busy == e.id -> "  ·  installing…"
+                installed?.failed != null -> "  ·  didn't load (${installed.failed})"
                 installed != null && !installed.enabled -> "  ·  off"
+                installed == null && e.down -> "  ·  down"
                 else -> ""
             }
             KText(e.name + state, 18, bold = true, lines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                languageName(e.language).takeIf { it.isNotEmpty() }?.let { Badge(it, LangBg, LangInk) }
+                languageName(e.lang).takeIf { it.isNotEmpty() }?.let { Badge(it, LangBg, LangInk) }
                 Badge("V${e.version}", VerBg, VerInk)
-                if (isAdult(e)) Badge("18+", AdultBg, AdultInk)
+                if (e.adult) Badge("18+", AdultBg, AdultInk)
                 if (update) Badge("UPDATE", Lavender, Ink)
             }
         }
         val key = if (first) "ext:first" else null
+        fun installNow(target: ExtEntry, verb: String) {
+            if (ExtUi.busy != null) return
+            ExtUi.busy = e.id
+            scope.launch {
+                runCatching { Exts.install(target) }
+                    .onSuccess { ExtUi.note = Exts.failedAfterInstall(target)?.let { f -> "${e.name} was ${verb}ed but didn't load ($f)." } ?: "${verb.replaceFirstChar { it.uppercase() }}ed ${e.name}." }
+                    .onFailure { ExtUi.note = "Couldn't $verb ${e.name}: ${it.message}" }
+                ExtUi.busy = null
+            }
+        }
         if (installed == null) {
-            RoundButton(Icons.Filled.Add, "Install", SettingsBg, key, { focused = it }) {
-                if (ExtUi.busy != null) return@RoundButton
-                ExtUi.busy = e.internalName
-                scope.launch {
-                    runCatching { CloudStream.install(e) }
-                        .onSuccess { ExtUi.note = CloudStream.installed.firstOrNull { it.ext.internalName == e.internalName }?.failed?.let { f -> "${e.name} was installed but didn't load ($f)." } ?: "Installed ${e.name}." }
-                        .onFailure { ExtUi.note = "Couldn't install ${e.name}: ${it.message}" }
-                    ExtUi.busy = null
-                }
-            }
+            RoundButton(Icons.Filled.Add, "Install", SettingsBg, key, { focused = it }) { installNow(e, "install") }
         } else {
-            if (update) RoundButton(Icons.Filled.Refresh, "Update", Lavender, key, { focused = it }) {
-                if (ExtUi.busy != null) return@RoundButton
-                ExtUi.busy = e.internalName
-                scope.launch {
-                    runCatching { CloudStream.install(available!!) }.onFailure { ExtUi.note = "Couldn't update ${e.name}: ${it.message}" }
-                    ExtUi.busy = null
-                }
-            }
+            if (update) RoundButton(Icons.Filled.Refresh, "Update", Lavender, key, { focused = it }) { installNow(available!!, "updat") }
             RoundButton(Icons.Filled.Delete, "Remove", DeleteBg, if (update) null else key, { focused = it }) {
-                pick(context, "Remove ${e.name}?", listOf("Remove", "Cancel")) { if (it == 0) CloudStream.remove(installed) }
+                pick(context, "Remove ${e.name}?", listOf("Remove", "Cancel")) { if (it == 0) Exts.remove(installed) }
             }
             RoundButton(Icons.Filled.Settings, "Settings", SettingsBg, null, { focused = it }) {
-                pick(context, e.name, listOf(if (installed.enabled) "Turn off" else "Turn on")) { CloudStream.toggle(installed) }
+                pick(context, e.name, listOf(if (installed.enabled) "Turn off" else "Turn on")) { Exts.toggle(installed) }
             }
         }
     }
@@ -210,16 +296,17 @@ private fun ExtRow(e: CloudStream.Ext, installed: CloudStream.Installed?, availa
 @Composable
 fun ExtensionsScreen() {
     val context = LocalContext.current
-    val v = CloudStream.version
-    val installed = remember(v) { CloudStream.installed.toList() }
+    val v = Exts.version
+    val installed = remember(v) { Exts.installed() }
+    val repoCount = remember(v) { Exts.repos().size }
     LaunchedEffect(Unit) { if (Nav.restore == null) Nav.restore = if (installed.isEmpty()) "ext:tab0" else "ext:first" }
     LaunchedEffect(ExtUi.tab, v) {
         // The Available list also tells Installed which plugins have updates.
-        if (CloudStream.repos.isNotEmpty()) runCatching { ExtUi.loadAvailable() }.onFailure { ExtUi.note = "Couldn't read your repos: ${it.message}" }
+        if (repoCount > 0) runCatching { ExtUi.loadAvailable() }.onFailure { ExtUi.note = "Couldn't read your repos: ${it.message}" }
     }
     val avail = ExtUi.available.orEmpty()
     val q = ExtUi.query.lowercase()
-    fun keep(e: CloudStream.Ext) = (ExtUi.filter == "All" || ExtUi.filter == "CloudStream") && (q.isEmpty() || e.name.lowercase().contains(q))
+    fun keep(e: ExtEntry) = (ExtUi.filter == null || ExtUi.filter == e.kind) && (q.isEmpty() || e.name.lowercase().contains(q))
     Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(PageTop, PageBottom))).padding(start = 40.dp, end = 40.dp, top = 28.dp)) {
         KText("Extensions", 26, bold = true)
         KText("Manage plugins & sources", 13, Muted)
@@ -238,28 +325,29 @@ fun ExtensionsScreen() {
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Kinds.forEach { k -> Chip(k, ExtUi.filter == k, "ext:kind:$k") { ExtUi.filter = k } }
+            Chip("All", null, ExtUi.filter == null, "ext:kind:all") { ExtUi.filter = null }
+            ExtKind.entries.forEach { k -> Chip(k.label, k.color, ExtUi.filter == k, "ext:kind:${k.name}") { ExtUi.filter = k } }
             Spacer(Modifier.weight(1f))
             Tile(focusKey = "ext:repos", radius = 26.dp, grow = 1.06f, background = Panel, focusedBackground = Color.White, onClick = { Nav.push(Route.Repos) }) { f ->
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp), tint = if (f) Ink else Color.White)
-                    KText(if (CloudStream.repos.size == 1) "1 repo" else "${CloudStream.repos.size} repos", 14, if (f) Ink else Color.White, bold = true)
+                    KText(if (repoCount == 1) "1 repo" else "$repoCount repos", 14, if (f) Ink else Color.White, bold = true)
                 }
             }
         }
         ExtUi.note?.let { KText(it, 13, Lavender, lines = 2, modifier = Modifier.padding(top = 10.dp)) }
-        val rows: List<Triple<CloudStream.Ext, CloudStream.Installed?, CloudStream.Ext?>> = if (ExtUi.tab == 0) {
-            installed.filter { keep(it.ext) }.map { i -> Triple(i.ext, i, avail.firstOrNull { it.internalName == i.ext.internalName }) }
+        val rows: List<Triple<ExtEntry, ExtInstalled?, ExtEntry?>> = if (ExtUi.tab == 0) {
+            installed.filter { keep(it.entry) }.map { i -> Triple(i.entry, i, avail.firstOrNull { it.id == i.entry.id }) }
         } else {
-            avail.filter { a -> keep(a) && installed.none { it.ext.internalName == a.internalName } }
-                .sortedWith(compareBy<CloudStream.Ext>({ !isAnime(it) }, { isAdult(it) }, { it.status == 0 }, { it.name.lowercase() }))
+            avail.filter { a -> keep(a) && installed.none { it.entry.id == a.id } }
+                .sortedWith(compareBy<ExtEntry>({ !it.anime }, { it.adult }, { it.down }, { it.name.lowercase() }))
                 .map { Triple(it, null, it) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (rows.isEmpty()) item {
                 KText(
                     when {
-                        CloudStream.repos.isEmpty() -> "No repos yet. Choose “0 repos” on the right, then scan the code with your phone to add a CloudStream repo link."
+                        repoCount == 0 -> "No repos yet. Choose “0 repos” on the right, then scan the code with your phone to add a CloudStream or Aniyomi repo link."
                         ExtUi.tab == 1 && ExtUi.loading -> "Loading extensions…"
                         ExtUi.tab == 1 -> if (q.isEmpty()) "Everything in your repos is installed." else "Nothing matches “${ExtUi.query}”."
                         else -> if (q.isEmpty()) "Nothing installed yet. Open Available to install extensions." else "Nothing matches “${ExtUi.query}”."
@@ -267,8 +355,8 @@ fun ExtensionsScreen() {
                     15, Muted, modifier = Modifier.padding(top = 10.dp),
                 )
             }
-            items(rows, key = { "${ExtUi.tab}:${it.first.internalName}" }) { (e, i, a) ->
-                ExtRow(e, i, a, first = e.internalName == rows.first().first.internalName)
+            items(rows, key = { "${ExtUi.tab}:${it.first.id}" }) { (e, i, a) ->
+                ExtRow(e, i, a, first = e.id == rows.first().first.id)
             }
         }
     }
@@ -278,8 +366,8 @@ fun ExtensionsScreen() {
 @Composable
 fun ReposScreen() {
     val context = LocalContext.current
-    val v = CloudStream.version
-    val repos = remember(v) { CloudStream.repos.toList() }
+    val v = Exts.version
+    val repos = remember(v) { Exts.repos() }
     LaunchedEffect(Unit) { if (Nav.restore == null) Nav.restore = "repos:qr" }
     Row(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(PageTop, PageBottom)))) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -291,13 +379,13 @@ fun ReposScreen() {
             items(repos, key = { it.url }) { r ->
                 Tile(Modifier.fillMaxWidth(), radius = 16.dp, grow = 1.01f, background = RowBg, focusedBackground = RowFocus, onClick = {
                     pick(context, r.name, listOf("Remove this repo", "Cancel")) {
-                        if (it == 0) { Nav.restore = "repos:qr"; CloudStream.removeRepo(r); ExtUi.available = null }
+                        if (it == 0) { Nav.restore = "repos:qr"; Exts.removeRepo(r); ExtUi.available = null }
                     }
                 }) { _ ->
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF3D8BFF)))
+                        Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(r.kind.color))
                         Column(Modifier.weight(1f)) {
-                            KText(r.name + "  ·  CloudStream", 17, bold = true, lines = 1)
+                            KText(r.name + "  ·  " + r.kind.label, 17, bold = true, lines = 1)
                             KText(r.description.ifEmpty { r.url }, 13, Muted, lines = 2)
                         }
                     }
@@ -307,7 +395,7 @@ fun ReposScreen() {
         Column(Modifier.width(290.dp).padding(top = 40.dp, end = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             KText("Add from your phone", 16, bold = true)
             Tile(focusKey = "repos:qr", grow = 1f, outline = false, onClick = {}) { _ ->
-                PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your CloudStream repo links. Your phone needs to be on the same WiFi as this TV.")
+                PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi as this TV.")
             }
         }
     }

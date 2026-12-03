@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
@@ -47,11 +48,21 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("com.google.zxing:core:3.5.3")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // CloudStream plugins are built against this library and call into it at run time.
     implementation("com.github.recloudstream.cloudstream:library-android:v4.9.1")
+    // What Aniyomi extensions expect the app to provide (extensions-lib 17 host list).
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.11.0")
+    implementation("org.jsoup:jsoup:1.22.1")
+    implementation("com.github.mihonapp:injekt:91edab2317")
+    implementation("io.reactivex:rxjava:1.3.8")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("app.cash.quickjs:quickjs-android:0.9.2")
+    implementation("androidx.preference:preference-ktx:1.2.1")
 }
 
 // The CloudStream library declares compileSdk 37, which this Android Gradle plugin
