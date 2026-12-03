@@ -98,11 +98,14 @@ object Aniyomi {
         app = context.applicationContext as Application
         sp = app.getSharedPreferences("kumo_ani", Context.MODE_PRIVATE)
         // What extensions take from Aniyomi's dependency injection.
-        Injekt.addSingleton(app)
-        Injekt.addSingletonFactory { Json { ignoreUnknownKeys = true; explicitNulls = false } }
-        Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
-        Injekt.addSingletonFactory { NetworkHelper(app) }
-        Injekt.addSingletonFactory { JavaScriptEngine(app) }
+        // Never allowed to stop Kumo from starting: at worst extensions can't load.
+        runCatching {
+            Injekt.addSingleton(app)
+            Injekt.addSingletonFactory { Json { ignoreUnknownKeys = true; explicitNulls = false } }
+            Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
+            Injekt.addSingletonFactory { NetworkHelper(app) }
+            Injekt.addSingletonFactory { JavaScriptEngine(app) }
+        }.onFailure { Log.e(TAG, "Injekt setup failed", it) }
         runCatching { JSONArray(sp.getString("repos", "[]")).objects().forEach { repos.add(Repo(it.getString("url"), it.optString("name"))) } }
         runCatching {
             JSONArray(sp.getString("installed", "[]")).objects().forEach {

@@ -24,3 +24,8 @@
 -keep class fi.iki.elonen.** { *; }
 -keep class app.cash.quickjs.** { *; }
 -keep class androidx.preference.** { *; }
+# Injekt reads the type of each registration from an anonymous subclass's generic
+# signature; R8 strips that unless those subclasses are kept.
+-keep class * extends uy.kohesive.injekt.api.FullTypeReference { *; }
+-keep class * extends uy.kohesive.injekt.api.TypeReference { *; }
+-keep class app.kumo.tv.Aniyomi** { *; }
