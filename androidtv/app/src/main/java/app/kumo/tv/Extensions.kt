@@ -39,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -50,22 +49,20 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-// The Extensions page's own look: deep blue to violet, lavender for what's selected.
-private val PageTop = Color(0xFF0E0C24)
-private val PageBottom = Color(0xFF2A2170)
-private val Lavender = Color(0xFFBDB3F7)
-private val Ink = Color(0xFF1B1840)
-private val Panel = Color(0x26FFFFFF)
-private val RowBg = Color(0x1AFFFFFF)
-private val RowFocus = Color(0x33FFFFFF)
-private val LangBg = Color(0xFFE2E0EE)
-private val LangInk = Color(0xFF55536A)
-private val VerBg = Color(0xFFF6C9D3)
-private val VerInk = Color(0xFFB2405C)
-private val AdultBg = Color(0xFFFFC9A6)
-private val AdultInk = Color(0xFFC0501C)
-private val DeleteBg = Color(0xFFE9A39C)
-private val SettingsBg = Color(0xFFBCB8DB)
+// Kumo's own look: black page, orange for what's selected, white for focus.
+private val Lavender = Orange
+private val Ink = Color.Black
+private val Panel = Surface
+private val RowBg = Surface
+private val RowFocus = Raise
+private val LangBg = Raise
+private val LangInk = Muted
+private val VerBg = Color(0x33FF8A1F)
+private val VerInk = Orange
+private val AdultBg = Color(0x33FF4F8B)
+private val AdultInk = Pink
+private val DeleteBg = Raise
+private val SettingsBg = Raise
 
 enum class ExtKind(val label: String, val color: Color) {
     CLOUDSTREAM("CloudStream", Color(0xFF3D8BFF)),
@@ -202,9 +199,9 @@ fun askText(context: Context, title: String, initial: String, onDone: (String) -
 @Composable
 private fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier, focusKey: String? = null, onClick: () -> Unit) {
     Tile(modifier, focusKey = focusKey, radius = 14.dp, grow = 1.02f, outline = false,
-        background = if (selected) Lavender else Color.Transparent, focusedBackground = Color.White, onClick = onClick) { f ->
+        background = if (selected) Raise else Color.Transparent, focusedBackground = Color.White, onClick = onClick) { f ->
         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-            KText(label, 16, if (f || selected) Ink else Color.White, bold = selected || f)
+            KText(label, 16, if (f) Ink else if (selected) Orange else Muted, bold = selected || f)
         }
     }
 }
@@ -212,10 +209,10 @@ private fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier
 @Composable
 private fun Chip(label: String, dot: Color?, selected: Boolean, focusKey: String, onClick: () -> Unit) {
     Tile(focusKey = focusKey, radius = 18.dp, grow = 1.05f, outline = false,
-        background = if (selected) Lavender else Color(0x33000000), focusedBackground = Color.White, onClick = onClick) { f ->
+        background = if (selected) Raise else Surface, focusedBackground = Color.White, onClick = onClick) { f ->
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (dot != null) Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(dot))
-            KText(label, 14, if (f || selected) Ink else Color.White, bold = true)
+            KText(label, 14, if (f) Ink else if (selected) Orange else Color.White, bold = true)
         }
     }
 }
@@ -229,8 +226,8 @@ private fun Badge(text: String, bg: Color, ink: Color) {
 
 @Composable
 private fun RoundButton(icon: ImageVector, label: String, bg: Color, focusKey: String? = null, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
-    Tile(Modifier.onFocusChanged { onFocus(it.hasFocus) }, focusKey = focusKey, radius = 14.dp, grow = 1.08f, background = bg, focusedBackground = Color.White, onClick = onClick) { _ ->
-        Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(24.dp), tint = Color(0xFF6B4A52)) }
+    Tile(Modifier.onFocusChanged { onFocus(it.hasFocus) }, focusKey = focusKey, radius = 14.dp, grow = 1.08f, background = bg, focusedBackground = Color.White, onClick = onClick) { f ->
+        Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(24.dp), tint = if (f) Color.Black else Color.White) }
     }
 }
 
@@ -307,7 +304,7 @@ fun ExtensionsScreen() {
     val avail = ExtUi.available.orEmpty()
     val q = ExtUi.query.lowercase()
     fun keep(e: ExtEntry) = (ExtUi.filter == null || ExtUi.filter == e.kind) && (q.isEmpty() || e.name.lowercase().contains(q))
-    Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(PageTop, PageBottom))).padding(start = 40.dp, end = 40.dp, top = 28.dp)) {
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(start = 40.dp, end = 40.dp, top = 28.dp)) {
         KText("Extensions", 26, bold = true)
         KText("Manage plugins & sources", 13, Muted)
         Spacer(Modifier.height(18.dp))
@@ -369,7 +366,7 @@ fun ReposScreen() {
     val v = Exts.version
     val repos = remember(v) { Exts.repos() }
     LaunchedEffect(Unit) { if (Nav.restore == null) Nav.restore = "repos:qr" }
-    Row(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(PageTop, PageBottom)))) {
+    Row(Modifier.fillMaxSize().background(Color.Black)) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 KText("Repos", 26, bold = true)
