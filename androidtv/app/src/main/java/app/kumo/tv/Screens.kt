@@ -243,8 +243,15 @@ fun TabsScreen() {
                     // OK never moves into the dock, so if the pressed item vanished
                     // focus stays on this page instead of switching tab.
                     if (Nav.lastKey == NativeKey.KEYCODE_DPAD_CENTER || Nav.lastKey == NativeKey.KEYCODE_ENTER) scope.launch { runCatching { content.requestFocus() } }
-                    else HomeData.tab = i
-                }, onClick = { runCatching { content.requestFocus() } }) { f ->
+                    // Extensions opens only when pressed, so moving past it doesn't load it.
+                    else if (name != "Extensions") HomeData.tab = i
+                }, onClick = {
+                    if (HomeData.tab != i) {
+                        HomeData.tab = i
+                        // Wait for the page to be drawn before moving into it.
+                        scope.launch { withFrameNanos { }; withFrameNanos { }; runCatching { content.requestFocus() } }
+                    } else runCatching { content.requestFocus() }
+                }) { f ->
                     val tint = if (f) Color.Black else if (selected) Orange else Muted
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, name, Modifier.size(20.dp), tint = tint)
