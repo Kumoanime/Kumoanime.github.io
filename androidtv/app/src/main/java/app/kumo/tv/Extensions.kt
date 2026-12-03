@@ -328,7 +328,7 @@ fun ExtensionsScreen() {
             Tile(focusKey = "ext:repos", radius = 26.dp, grow = 1.06f, background = Panel, focusedBackground = Color.White, onClick = { Nav.push(Route.Repos) }) { f ->
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp), tint = if (f) Ink else Color.White)
-                    KText(if (repoCount == 1) "1 repo" else "$repoCount repos", 14, if (f) Ink else Color.White, bold = true)
+                    KText(if (repoCount == 0) "Add repo" else "Add repo  ·  $repoCount", 14, if (f) Ink else Color.White, bold = true)
                 }
             }
         }
@@ -341,10 +341,19 @@ fun ExtensionsScreen() {
                 .map { Triple(it, null, it) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (rows.isEmpty()) item {
+            if (repoCount == 0) item {
+                // With no repos the page is empty, so the phone code goes right here.
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PhoneQr(PairMode.ADDONS, 200.dp, "")
+                    Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KText("Add a repo from your phone", 20, bold = true)
+                        KText("Scan this code with your phone, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi as this TV.", 15, Muted)
+                        KText("Later you can add more with “Add repo” above.", 13, Muted)
+                    }
+                }
+            } else if (rows.isEmpty()) item {
                 KText(
                     when {
-                        repoCount == 0 -> "No repos yet. Choose “0 repos” on the right, then scan the code with your phone to add a CloudStream or Aniyomi repo link."
                         ExtUi.tab == 1 && ExtUi.loading -> "Loading extensions…"
                         ExtUi.tab == 1 -> if (q.isEmpty()) "Everything in your repos is installed." else "Nothing matches “${ExtUi.query}”."
                         else -> if (q.isEmpty()) "Nothing installed yet. Open Available to install extensions." else "Nothing matches “${ExtUi.query}”."
