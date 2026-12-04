@@ -54,6 +54,11 @@ sealed class Route {
     data object LinkAniList : Route()
     data class Related(val id: Int) : Route()
     data class More(val key: String) : Route()
+    data object Avatars : Route()
+    data class Compose(val animeId: Int? = null, val parent: Long? = null, val review: Boolean = false) : Route()
+    data class Thread(val id: Long) : Route()
+    data class Profile(val id: String) : Route()
+    data class Reviews(val id: Int) : Route()
 }
 
 object Nav {
@@ -96,6 +101,11 @@ class MainActivity : ComponentActivity() {
                         Route.LinkAniList -> LinkAniListScreen()
                         is Route.Related -> RelatedScreen(r.id)
                         is Route.More -> MoreScreen(r.key)
+                        Route.Avatars -> AvatarsScreen()
+                        is Route.Compose -> ComposeScreen(r)
+                        is Route.Thread -> androidx.compose.runtime.key(r.id) { ThreadScreen(r.id) }
+                        is Route.Profile -> androidx.compose.runtime.key(r.id) { ProfileScreen(r.id) }
+                        is Route.Reviews -> androidx.compose.runtime.key(r.id) { ReviewsScreen(r.id) }
                     }
                     if (Splash.done) UpdatePrompt()
                     if (!Splash.done) SplashScreen()

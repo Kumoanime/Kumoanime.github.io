@@ -136,7 +136,7 @@ object HomeData {
     var focusedRow by mutableIntStateOf(0)
     val contentFocus = FocusRequester()
     val accountFocus = FocusRequester()
-    val dockFocus = List(5) { FocusRequester() }
+    val dockFocus = List(6) { FocusRequester() }
     val rowKeys = HashMap<Int, List<String>>()
     val rowStates = HashMap<Int, LazyListState>()
     var moving = false
@@ -207,7 +207,7 @@ object HomeData {
 
 private val Tabs = listOf(
     "Home" to Icons.Filled.Home, "Search" to Icons.Filled.Search,
-    "Watching" to Icons.Filled.Favorite, "Extensions" to Icons.Filled.Build, "Settings" to Icons.Filled.Settings,
+    "Watching" to Icons.Filled.Favorite, "Community" to CommunityIcon, "Extensions" to Icons.Filled.Build, "Settings" to Icons.Filled.Settings,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -260,7 +260,8 @@ fun TabsScreen() {
                 0 -> HomeScreen()
                 1 -> SearchScreen()
                 2 -> WatchingScreen()
-                3 -> ExtensionsScreen()
+                3 -> CommunityScreen()
+                4 -> ExtensionsScreen()
                 else -> SettingsScreen()
             }
         }
@@ -302,7 +303,9 @@ fun TabsScreen() {
             focusKey = "account", requester = HomeData.accountFocus, radius = 21.dp, grow = 1.08f, outline = false,
             background = Color(0x99202026), focusedBackground = Color.White, onClick = { if (account) closeAccount() else { if (news) closeNews(); account = true } },
         ) { f ->
-            Icon(Icons.Filled.Person, "Account", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Color.White)
+            val av = Store.avatar
+            if (av != null) AsyncImage(av, "Account", Modifier.fillMaxSize().padding(if (f) 3.dp else 0.dp).clip(RoundedCornerShape(21.dp)), contentScale = ContentScale.Crop)
+            else Icon(Icons.Filled.Person, "Account", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Color.White)
         }
         Box(Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 76.dp).size(42.dp)) {
             Tile(
@@ -354,6 +357,7 @@ fun TabsScreen() {
             }
             if (email != null) Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KButton("Sync now", focusKey = "acct:first", requester = firstAccount) { scope.launch { Store.sync() } }
+                KButton("Change avatar") { closeAccount(); Nav.push(Route.Avatars) }
                 KButton("Log out") { closeAccount(); Store.logout() }
             }
             // A phone login removes the QR that had focus, so hand it to Sync now.
@@ -1019,6 +1023,7 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                     }
                     m.trailer?.let { trailer -> KButton("▶ Trailer", focusKey = "show:trailer") { openTrailer(context, trailer) } }
                     KButton("Related", focusKey = "show:related") { Nav.push(Route.Related(m.id)) }
+                    KButton("Reviews", focusKey = "show:reviews") { Nav.push(Route.Reviews(m.id)) }
                 }
                 if (seasons.size > 1) {
                     // Every season of the show in one place. Switching replaces this page, so Back still leaves the show.

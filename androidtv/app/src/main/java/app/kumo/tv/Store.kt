@@ -121,7 +121,28 @@ object Store {
         sp.edit().remove("goneAddons").apply()
         accountEmail = sp.getString("email", null)
         aniListName = sp.getString("anilistName", null)
+        avatar = sp.getString("avatar", null)
     }
+
+    /** The picture on the account button and in Community. Travels with the account. */
+    var avatar by mutableStateOf<String?>(null)
+        private set
+
+    fun setAvatar(url: String?) {
+        avatar = url
+        sp.edit().putString("avatar", url).putLong("avatarAt", now()).apply()
+        scheduleSync()
+        scope.launch { runCatching { Social.saveAvatar(url) } }
+    }
+
+    /** The signed-in user's id and request headers, for Community. */
+    suspend fun auth(): Pair<String, Map<String, String>>? {
+        val access = token() ?: return null
+        val user = sp.getString("user", null) ?: return null
+        return user to (anon + ("Authorization" to "Bearer $access"))
+    }
+
+    const val SUPABASE = URL
 
     private fun obj(key: String) = runCatching { JSONObject(sp.getString(key, "{}") ?: "{}") }.getOrDefault(JSONObject())
     private var batching = false
@@ -308,6 +329,7 @@ object Store {
     private const val ADDONS_KEY = "_addons"
     private const val REPOS_KEY = "_repos"
     private const val REMOVED_KEY = "_removed"
+    private const val PROFILE_KEY = "_profile"
     private val anon get() = mapOf("apikey" to KEY)
 
     private fun keep(o: JSONObject) {
@@ -329,6 +351,7 @@ object Store {
     fun logout() {
         sp.edit().remove("access").remove("refresh").remove("user").remove("email").remove("expires").apply()
         accountEmail = null; syncState = ""
+        Social.signedOut()
     }
 
     private suspend fun token(): String? {
@@ -374,6 +397,13 @@ object Store {
             val cloud = row?.optJSONObject("progress")?.remove(ADDONS_KEY) as? JSONObject
             withContext(Dispatchers.Main) { mergeAddons(cloud) }
             RepoSync.merge(row?.optJSONObject("progress")?.remove(REPOS_KEY) as? JSONObject)
+            (row?.optJSONObject("progress")?.remove(PROFILE_KEY) as? JSONObject)?.let { p ->
+                if (p.optLong("t") > sp.getLong("avatarAt", 0)) {
+                    val url = p.str("avatar")
+                    withContext(Dispatchers.Main) { avatar = url }
+                    sp.edit().putString("avatar", url).putLong("avatarAt", p.optLong("t")).apply()
+                }
+            }
             // Shows taken off Watching on any device, so the others drop them too.
             (row?.optJSONObject("progress")?.remove(REMOVED_KEY) as? JSONObject)?.let { cloudGone ->
                 keys(cloudGone).forEach { r -> if (cloudGone.optLong(r) > removed.optLong(r)) removed.put(r, cloudGone.optLong(r)) }
@@ -388,6 +418,7 @@ object Store {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
         val list = withContext(Dispatchers.Main) { JSONArray().also { a -> addons.forEach { a.put(it.toJson()) } } }
         val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list)).put(REPOS_KEY, RepoSync.log()).put(REMOVED_KEY, removed)
+            .put(PROFILE_KEY, JSONObject().put("avatar", avatar ?: JSONObject.NULL).put("t", sp.getLong("avatarAt", 0)))
         val row = JSONObject().put("user_id", user).put("watchlist", watchlist).put("progress", saved).put("updated_at", iso)
         val r = Net.post("$URL/rest/v1/user_data?on_conflict=user_id", JSONArray().put(row).toString(), auth + ("Prefer" to "resolution=merge-duplicates"))
         syncState = if (r.ok) "Synced" else "Couldn't sync. Check the connection."

@@ -23,6 +23,9 @@ object Net {
     suspend fun post(url: String, json: String, headers: Map<String, String> = emptyMap()): HttpResult =
         send(Request.Builder().url(url).post(json.toRequestBody(JSON)), headers)
 
+    suspend fun delete(url: String, headers: Map<String, String> = emptyMap()): HttpResult =
+        send(Request.Builder().url(url).delete(), headers)
+
     private suspend fun send(builder: Request.Builder, headers: Map<String, String>): HttpResult =
         withContext(Dispatchers.IO) {
             builder.header("User-Agent", "Kumo/1.0 (Android TV)").header("Accept", "application/json")
