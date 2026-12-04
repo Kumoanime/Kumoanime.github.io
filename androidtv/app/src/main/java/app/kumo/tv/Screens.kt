@@ -1,5 +1,6 @@
 package app.kumo.tv
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -142,6 +143,35 @@ object HomeData {
     var aired by mutableStateOf<List<AniList.Aired>>(emptyList())
     var heroTarget by mutableStateOf<Hero?>(null)
     var heroId by mutableIntStateOf(0)
+
+    // The banner: a slideshow of the top trending shows. Focusing a poster
+    // previews it instead, and the slideshow carries on 10 seconds later.
+    var slides by mutableStateOf<List<Media>>(emptyList())
+    var slide by mutableIntStateOf(0)
+    var previewing by mutableStateOf(false)
+    var focusAt = 0L
+    var slideAt = 0L
+    private var slidesAt = 0L
+
+    fun preview(id: Int, hero: Hero) { heroTarget = hero; heroId = id; previewing = true; focusAt = System.currentTimeMillis() }
+
+    /** The id and banner text shown now. */
+    fun shown(): Pair<Int, Hero>? {
+        val t = heroTarget
+        if (previewing && t != null) return heroId to t
+        val list = slides.ifEmpty { rows.firstOrNull()?.items?.take(8).orEmpty() }
+        val m = list.getOrNull(slide % list.size.coerceAtLeast(1)) ?: return null
+        return m.id to m.hero()
+    }
+
+    /** Fetches trending again at most every 30 minutes, so new shows join the slideshow. */
+    suspend fun refreshSlides(force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - slidesAt < 30 * 60_000L && slides.isNotEmpty()) return
+        val fresh = runCatching { AniList.onePerShow(AniList.list("TRENDING_DESC", status = "RELEASING")).take(8) }.getOrNull() ?: return
+        if (fresh.isEmpty()) return
+        slidesAt = System.currentTimeMillis()
+        if (fresh.map { it.id } != slides.map { it.id }) { slides = fresh; slide = 0; slideAt = System.currentTimeMillis() }
+    }
     val more = HashMap<String, MoreList>()
 
     private suspend fun row(key: String, title: String, load: suspend (Int) -> List<Media>) {
@@ -207,7 +237,7 @@ fun TabsScreen() {
         // always for the current tab or the account button. Right and Down stop
         // at the edge, so a short row can't send focus to the account button.
         Box(
-            Modifier.fillMaxSize().padding(start = if (Device.touch) 78.dp else 0.dp).focusRequester(content).focusProperties {
+            Modifier.fillMaxSize().padding(start = 78.dp).focusRequester(content).focusProperties {
                 exit = { d ->
                     when (d) {
                         FocusDirection.Left -> dock[HomeData.tab]
@@ -228,8 +258,7 @@ fun TabsScreen() {
             }
         }
         Column(
-            Modifier.align(Alignment.CenterStart).padding(start = 14.dp).width(if (Device.touch) 60.dp else if (open) 164.dp else 48.dp)
-                .graphicsLayer { alpha = if (open || Device.touch) 1f else 0f }
+            Modifier.align(Alignment.CenterStart).padding(start = 14.dp).width(60.dp)
                 .onFocusChanged { open = it.hasFocus }
                 .onPreviewKeyEvent { e ->
                     if (e.nativeKeyEvent.keyCode != NativeKey.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
@@ -244,9 +273,8 @@ fun TabsScreen() {
                 Tile(Modifier.fillMaxWidth(), focusKey = "tab:$i", requester = dock[i], radius = 22.dp, grow = 1f, outline = false, focusedBackground = Color.White, onFocused = {
                     // OK never moves into the dock, so if the pressed item vanished
                     // focus stays on this page instead of switching tab.
+                    // Tabs change only when pressed, as on the tablet.
                     if (Nav.lastKey == NativeKey.KEYCODE_DPAD_CENTER || Nav.lastKey == NativeKey.KEYCODE_ENTER) scope.launch { runCatching { content.requestFocus() } }
-                    // Extensions opens only when pressed, so moving past it doesn't load it.
-                    else if (name != "Extensions") HomeData.tab = i
                 }, onClick = {
                     if (HomeData.tab != i) {
                         HomeData.tab = i
@@ -257,7 +285,6 @@ fun TabsScreen() {
                     val tint = if (f) Color.Black else if (selected) Orange else Muted
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, name, Modifier.size(20.dp), tint = tint)
-                        if (!Device.touch) KText(name, 14, tint, bold = f, lines = 1)
                     }
                 }
             }
@@ -426,7 +453,7 @@ private suspend fun glideTo(row: Int) {
 /** The hero being shown, a moment after focus settles. */
 @Composable
 private fun rememberShownHero(): Hero? {
-    val hero = HomeData.heroTarget ?: HomeData.rows.firstOrNull()?.items?.firstOrNull()?.hero()
+    val hero = HomeData.shown()?.second
     var shown by remember { mutableStateOf(hero) }
     // A short wait so holding an arrow key doesn't load every banner on the way.
     LaunchedEffect(hero) { delay(220); shown = hero }
@@ -437,8 +464,9 @@ private fun rememberShownHero(): Hero? {
 @Composable
 private fun HomeBackdrop() {
     val context = LocalContext.current
-    val hero = HomeData.heroTarget ?: HomeData.rows.firstOrNull()?.items?.firstOrNull()?.hero()
-    val id = HomeData.heroId.takeIf { it != 0 } ?: HomeData.rows.firstOrNull()?.items?.firstOrNull()?.id ?: 0
+    val shown = HomeData.shown()
+    val hero = shown?.second
+    val id = shown?.first ?: 0
     var image by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(id, hero?.image) {
         delay(220)
@@ -450,7 +478,22 @@ private fun HomeBackdrop() {
 @Composable
 private fun HeroText() {
     val shown = rememberShownHero()
-    Column(Modifier.fillMaxWidth(0.62f).height(214.dp).padding(start = 28.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    val count = HomeData.slides.size
+    // Tablets: swipe the banner to change slide, tap it to open the show.
+    val touchMod = if (!Device.touch) Modifier else Modifier
+        .pointerInput(Unit) {
+            var dx = 0f
+            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onHorizontalDrag = { _, d -> dx += d }, onDragEnd = {
+                val n = HomeData.slides.size
+                if (n > 0 && kotlin.math.abs(dx) > 60) {
+                    HomeData.previewing = false
+                    HomeData.slide = (HomeData.slide + if (dx < 0) 1 else n - 1) % n
+                    HomeData.slideAt = System.currentTimeMillis()
+                }
+            })
+        }
+        .pointerInput(Unit) { detectTapGestures { HomeData.shown()?.first?.let { Nav.push(Route.Show(it)) } } }
+    Column(Modifier.fillMaxWidth(0.62f).height(214.dp).then(touchMod).padding(start = 28.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Image(painterResource(R.drawable.logo), "Kumo", Modifier.height(28.dp))
         Crossfade(shown, animationSpec = tween(200), label = "hero") { hero ->
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -461,6 +504,12 @@ private fun HeroText() {
                 }
             }
         }
+        if (count > 1 && !HomeData.previewing) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+            repeat(count) { i ->
+                val on = i == HomeData.slide % count
+                Box(Modifier.width(if (on) 18.dp else 6.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(if (on) Orange else Color(0x66FFFFFF)))
+            }
+        }
     }
 }
 
@@ -468,6 +517,19 @@ private fun HeroText() {
 fun HomeScreen() {
     val context = LocalContext.current
     LaunchedEffect(Unit) { HomeData.load() }
+    // Moves the slideshow on every 8 seconds and checks trending every 30 minutes.
+    LaunchedEffect(Unit) {
+        var tick = 0
+        HomeData.refreshSlides()
+        while (true) {
+            delay(1000)
+            val now = System.currentTimeMillis()
+            if (HomeData.previewing && now - HomeData.focusAt > 10_000) { HomeData.previewing = false; HomeData.slideAt = now }
+            val n = HomeData.slides.size
+            if (!HomeData.previewing && n > 1 && now - HomeData.slideAt > 8_000) { HomeData.slide = (HomeData.slide + 1) % n; HomeData.slideAt = now }
+            if (++tick % 300 == 0) HomeData.refreshSlides()
+        }
+    }
     val v = Store.version
     val cont = remember(v) { Store.continueRows() }
     if (HomeData.rows.isEmpty()) { Centered(if (HomeData.error) "Couldn't reach AniList. Check the connection." else "Loading…"); return }
@@ -514,11 +576,11 @@ fun HomeScreen() {
         if (cont.isNotEmpty()) item(key = "continue") {
             Rail(0, "continue", "Continue watching", cont.mapNotNull { c ->
                 val id = routeId(c.route) ?: return@mapNotNull null
-                PosterItem(if (c === cont.first()) "home:first" else "continue:${c.route}", id, c.title, c.poster, c.label, pct = c.pct, ep = c.ep ?: 1, hero = Hero(c.title, c.poster, c.label, null), onRemove = { Store.hideFromContinue(c.route); Nav.restore = "home:first" })
+                PosterItem(if (c === cont.first()) "home:first" else "continue:${c.route}", id, c.title, c.poster, c.label, pct = c.pct, ep = c.ep ?: 1, hero = Hero(c.title, c.poster, c.label, null), caption = false, titleOnPoster = true, onRemove = { Store.hideFromContinue(c.route); Nav.restore = "home:first" })
             })
         }
         itemsIndexed(HomeData.rows, key = { _, r -> r.key }) { i, r ->
-            Rail(i + firstListRow, r.key, r.title, r.items.mapIndexed { n, m -> m.poster(if (firstListRow == 0 && i == 0 && n == 0) "home:first" else "${r.key}:${m.id}") }, more = true)
+            Rail(i + firstListRow, r.key, r.title, r.items.mapIndexed { n, m -> m.poster(if (firstListRow == 0 && i == 0 && n == 0) "home:first" else "${r.key}:${m.id}", titleOnPoster = true) }, more = true)
         }
     }
     }

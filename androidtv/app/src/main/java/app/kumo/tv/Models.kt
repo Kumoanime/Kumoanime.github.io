@@ -49,7 +49,7 @@ data class Media(
                 status = o.str("status"),
                 episodes = o.int("episodes"),
                 seasonYear = o.int("seasonYear"),
-                score = o.int("averageScore"),
+                score = o.int("averageScore") ?: o.int("meanScore"),
                 genres = o.optJSONArray("genres").strings(),
                 synopsis = o.str("description")?.let(::stripHtml),
                 nextEpisode = o.optJSONObject("nextAiringEpisode")?.int("episode"),

@@ -10,7 +10,7 @@ private val LINK_NAMES = mapOf(
 )
 
 object AniList {
-    private const val FIELDS = "id idMal title{romaji english} coverImage{large} bannerImage format status episodes seasonYear averageScore genres description(asHtml:false) nextAiringEpisode{episode airingAt} trailer{id site}"
+    private const val FIELDS = "id idMal title{romaji english} coverImage{large} bannerImage format status episodes seasonYear averageScore meanScore genres description(asHtml:false) nextAiringEpisode{episode airingAt} trailer{id site}"
     private val cache = HashMap<Int, Media>()
 
     suspend fun graph(query: String, vars: JSONObject, headers: Map<String, String> = emptyMap()): JSONObject {

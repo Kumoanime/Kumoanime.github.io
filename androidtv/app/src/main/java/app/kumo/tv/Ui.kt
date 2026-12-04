@@ -193,7 +193,7 @@ fun Poster(item: PosterItem, modifier: Modifier = Modifier) {
             Modifier.width(PosterW).height(PosterH),
             focusKey = item.key,
             background = Surface,
-            onFocused = { item.hero?.let { HomeData.heroTarget = it; HomeData.heroId = item.id } },
+            onFocused = { item.hero?.let { HomeData.preview(item.id, it) } },
             onLongClick = { posterMenu(context, item) },
             onClick = { Nav.push(Route.Show(item.id, item.ep, choose = item.ep != null)) },
         ) {
@@ -203,7 +203,12 @@ fun Poster(item: PosterItem, modifier: Modifier = Modifier) {
                 Modifier.align(Alignment.BottomStart).fillMaxWidth()
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
                     .padding(start = 7.dp, end = 7.dp, top = 26.dp, bottom = 7.dp),
-            ) { KText(item.title, 12, bold = true, lines = 2) }
+            ) {
+                Column {
+                    KText(item.title, 12, bold = true, lines = 2)
+                    if (item.sub.isNotBlank()) KText(item.sub, 10, Color(0xFFD5D5DB), lines = 1)
+                }
+            }
             item.pct?.let { Bar(it, Modifier.align(Alignment.BottomStart)) }
             if (watching) Box(
                 Modifier.align(Alignment.TopStart).padding(5.dp).size(19.dp).clip(RoundedCornerShape(10.dp)).background(Orange),
