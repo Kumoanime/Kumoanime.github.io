@@ -142,7 +142,7 @@ object Store {
         return user to (anon + ("Authorization" to "Bearer $access"))
     }
 
-    const val SUPABASE = URL
+    val SUPABASE get() = URL
 
     private fun obj(key: String) = runCatching { JSONObject(sp.getString(key, "{}") ?: "{}") }.getOrDefault(JSONObject())
     private var batching = false
