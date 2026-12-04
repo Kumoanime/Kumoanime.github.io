@@ -6,6 +6,12 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -312,6 +318,31 @@ fun PlayerScreen(session: PlaySession) {
     val inEd = !edDone && SkipSources.inside(time, s?.ed)
     val inRecap = !recapDone && SkipSources.inside(time, s?.recap)
     val poke = { overlayUntil = System.currentTimeMillis() + 3500 }
+    val togglePause = { player.playWhenReady = !player.playWhenReady; paused = !player.playWhenReady; poke() }
+    val seekBy = { ms: Long -> player.seekTo((player.currentPosition + ms).coerceAtLeast(0)); poke() }
+    // OK on the remote, or tapping the skip pill / up-next card.
+    val ok = {
+        when {
+            countdown >= 0 -> countdown = 0
+            inRecap -> { recapDone = true; player.seekTo((s!!.recap!!.endInclusive * 1000).toLong()) }
+            inOp -> { opDone = true; player.seekTo((s!!.op!!.endInclusive * 1000).toLong()) }
+            inEd -> { edDone = true; player.seekTo((s!!.ed!!.endInclusive * 1000).toLong()) }
+            else -> togglePause()
+        }
+        Unit
+    }
+    val openMenu = {
+        trackMenu(context, player, m.id) {
+            // Every link found for this episode; the one playing is ticked.
+            val list = session.candidates
+            pick(context, "Streams", list.mapIndexed { i, row ->
+                val q = StreamLogic.quality(row.stream).let { if (it >= 2160) "4K" else if (it > 0) "${it}p" else "?" }
+                val label = row.stream.label.substringAfter('\n', row.stream.label).ifBlank { row.stream.label }
+                (if (i == index) "✓ " else "") + "$q · ${row.addon.name} · $label"
+            }) { i -> if (i != index) { save(); ready = false; index = i } }
+        }
+    }
+    val touch = Device.touch
 
     BackHandler {
         when {
@@ -326,14 +357,7 @@ fun PlayerScreen(session: PlaySession) {
             val native = e.nativeKeyEvent
             when (native.keyCode) {
                 NativeKey.KEYCODE_DPAD_CENTER, NativeKey.KEYCODE_ENTER -> {
-                    when {
-                        native.repeatCount > 0 -> {}
-                        countdown >= 0 -> countdown = 0
-                        inRecap -> { recapDone = true; player.seekTo((s!!.recap!!.endInclusive * 1000).toLong()) }
-                        inOp -> { opDone = true; player.seekTo((s!!.op!!.endInclusive * 1000).toLong()) }
-                        inEd -> { edDone = true; player.seekTo((s!!.ed!!.endInclusive * 1000).toLong()) }
-                        else -> { player.playWhenReady = !player.playWhenReady; paused = !player.playWhenReady; poke() }
-                    }
+                    if (native.repeatCount == 0) ok()
                     true
                 }
                 NativeKey.KEYCODE_MEDIA_PLAY_PAUSE, NativeKey.KEYCODE_MEDIA_PLAY, NativeKey.KEYCODE_MEDIA_PAUSE -> {
@@ -347,20 +371,20 @@ fun PlayerScreen(session: PlaySession) {
                 }
                 NativeKey.KEYCODE_DPAD_DOWN -> { poke(); true }
                 NativeKey.KEYCODE_DPAD_UP, NativeKey.KEYCODE_MENU -> {
-                    if (native.repeatCount == 0) trackMenu(context, player, m.id) {
-                        // Every link found for this episode; the one playing is ticked.
-                        val list = session.candidates
-                        pick(context, "Streams", list.mapIndexed { i, row ->
-                            val q = StreamLogic.quality(row.stream).let { if (it >= 2160) "4K" else if (it > 0) "${it}p" else "?" }
-                            val label = row.stream.label.substringAfter('\n', row.stream.label).ifBlank { row.stream.label }
-                            (if (i == index) "✓ " else "") + "$q · ${row.addon.name} · $label"
-                        }) { i -> if (i != index) { save(); ready = false; index = i } }
-                    }
+                    if (native.repeatCount == 0) openMenu()
                     true
                 }
                 else -> false
             }
-        },
+        }.then(
+            // Tap shows or hides the controls; double-tap the left or right half to jump 10 seconds.
+            if (!touch) Modifier else Modifier.pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { if (!paused && System.currentTimeMillis() < overlayUntil) overlayUntil = 0 else overlayUntil = System.currentTimeMillis() + 3500 },
+                    onDoubleTap = { o -> player.seekTo((player.currentPosition + if (o.x < size.width / 2) -10_000 else 10_000).coerceAtLeast(0)); overlayUntil = System.currentTimeMillis() + 3500 },
+                )
+            },
+        ),
     ) {
         AndroidView(
             factory = { c ->
@@ -402,7 +426,7 @@ fun PlayerScreen(session: PlaySession) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Orange, strokeWidth = 3.dp)
         } else if (buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Color.White, strokeWidth = 3.dp)
-        } else if (paused) {
+        } else if (paused && !touch) {
             Box(Modifier.align(Alignment.Center).size(72.dp).clip(CircleShape).background(Color(0x80000000)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.PlayArrow, "Paused", Modifier.size(44.dp), tint = Color.White)
             }
@@ -413,8 +437,22 @@ fun PlayerScreen(session: PlaySession) {
                     .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
                     .padding(start = 36.dp, end = 36.dp, top = 24.dp, bottom = 44.dp),
             ) {
-                KText(m.title, 20, bold = true, lines = 1)
-                KText(listOfNotNull(label, info?.title).joinToString("  ·  "), 13, Color(0xFFD5D5DB), lines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (touch) TapCircle(44.dp, onTap = { leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.size(24.dp), tint = Color.White) }
+                    Column(Modifier.weight(1f)) {
+                        KText(m.title, 20, bold = true, lines = 1)
+                        KText(listOfNotNull(label, info?.title).joinToString("  ·  "), 13, Color(0xFFD5D5DB), lines = 1)
+                    }
+                    if (touch) KText("Streams, audio & subtitles", 14, Color.Black, bold = true, modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color.White).clickable { openMenu(); poke() }.padding(horizontal = 18.dp, vertical = 10.dp))
+                }
+            }
+            if (touch) Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                TapCircle(64.dp, onTap = { seekBy(-10_000) }) { KText("−10", 18, bold = true) }
+                TapCircle(84.dp, onTap = { togglePause() }) {
+                    if (paused) Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(48.dp), tint = Color.White)
+                    else Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) { repeat(2) { Box(Modifier.size(8.dp, 30.dp).background(Color.White, RoundedCornerShape(2.dp))) } }
+                }
+                TapCircle(64.dp, onTap = { seekBy(10_000) }) { KText("+10", 18, bold = true) }
             }
             if (paused) info?.overview?.let {
                 KText(it, 14, Color(0xFFE2E2E8), lines = 4, modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(0.55f).padding(start = 36.dp, bottom = 96.dp))
@@ -426,28 +464,63 @@ fun PlayerScreen(session: PlaySession) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     KText(clock(time), 13, bold = true)
-                    Box(Modifier.weight(1f)) { Bar(if (duration > 0) (time / duration).toFloat() else 0f) }
+                    Box(Modifier.weight(1f)) {
+                        if (touch) SeekBar(if (duration > 0) (time / duration).toFloat() else 0f) { f -> if (duration > 0) { player.seekTo((f * duration * 1000).toLong()); poke() } }
+                        else Bar(if (duration > 0) (time / duration).toFloat() else 0f)
+                    }
                     KText(clock(duration), 13, Color(0xFFD5D5DB))
                 }
-                KText("▲  Audio and subtitles", 12, Muted, modifier = Modifier.padding(top = 9.dp))
+                if (!touch) KText("▲  Audio and subtitles", 12, Muted, modifier = Modifier.padding(top = 9.dp))
             }
         }
         if (countdown >= 0) {
             val up = episodeInfo[nextEp]
             Row(
-                Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = 36.dp).width(420.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xE6101014)).padding(10.dp),
+                Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = 36.dp).width(420.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xE6101014))
+                    .then(if (touch) Modifier.clickable { ok() } else Modifier).padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 AsyncImage(up?.image ?: m.banner ?: m.cover, null, Modifier.size(150.dp, 84.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF26262C)), contentScale = ContentScale.Crop)
                 Column(Modifier.weight(1f)) {
                     KText("Up next  ·  Episode $nextEp", 12, Orange, bold = true, lines = 1)
                     KText(up?.title ?: m.title, 15, bold = true, lines = 2)
-                    KText("Plays in $countdown   ·   OK now   ·   Back to cancel", 11, Muted, lines = 1, modifier = Modifier.padding(top = 3.dp))
+                    KText(if (touch) "Plays in $countdown   ·   Tap to play now   ·   Back to cancel" else "Plays in $countdown   ·   OK now   ·   Back to cancel", 11, Muted, lines = 1, modifier = Modifier.padding(top = 3.dp))
                 }
             }
         }
         pill?.let {
-            KText(it, 15, Color.Black, bold = true, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = if (controls) 84.dp else 36.dp).background(Color.White, RoundedCornerShape(24.dp)).padding(horizontal = 22.dp, vertical = 10.dp))
+            KText(it, 15, Color.Black, bold = true, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = if (controls) 84.dp else 36.dp).clip(RoundedCornerShape(24.dp)).background(Color.White).then(if (touch) Modifier.clickable { ok() } else Modifier).padding(horizontal = 22.dp, vertical = 10.dp))
+        }
+    }
+}
+
+/** A round see-through button for the tablet player. */
+@Composable
+private fun TapCircle(size: androidx.compose.ui.unit.Dp, onTap: () -> Unit, content: @Composable () -> Unit) {
+    Box(Modifier.size(size).clip(CircleShape).background(Color(0x80000000)).clickable { onTap() }, contentAlignment = Alignment.Center) { content() }
+}
+
+/** The progress bar, but tap or drag along it to seek. Seeks when the finger lifts. */
+@Composable
+private fun SeekBar(pct: Float, onSeek: (Float) -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val shown = drag ?: pct
+    Box(
+        Modifier.fillMaxWidth().height(32.dp)
+            .pointerInput(Unit) { detectTapGestures { o -> onSeek((o.x / size.width).coerceIn(0f, 1f)) } }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f) },
+                    onHorizontalDrag = { c, _ -> drag = (c.position.x / size.width).coerceIn(0f, 1f) },
+                    onDragEnd = { drag?.let(onSeek); drag = null },
+                    onDragCancel = { drag = null },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Bar(shown)
+        Box(Modifier.fillMaxWidth(shown.coerceIn(0f, 1f)), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.size(16.dp).clip(CircleShape).background(Orange))
         }
     }
 }

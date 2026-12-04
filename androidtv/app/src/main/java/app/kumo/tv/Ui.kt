@@ -298,3 +298,16 @@ fun Toggle(label: String, on: Boolean, focusKey: String? = null, modifier: Modif
         }
     }
 }
+
+/** True on a phone or tablet (a touchscreen and no TV launcher): menus stay on screen and the player gets tap controls. */
+object Device {
+    var touch = false
+        private set
+    val name get() = if (touch) "this tablet" else "this TV"
+
+    fun init(context: Context) {
+        val pm = context.packageManager
+        touch = !pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) &&
+            pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+    }
+}

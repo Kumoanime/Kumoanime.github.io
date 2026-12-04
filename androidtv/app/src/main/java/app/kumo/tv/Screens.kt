@@ -205,7 +205,7 @@ fun TabsScreen() {
         // always for the current tab or the account button. Right and Down stop
         // at the edge, so a short row can't send focus to the account button.
         Box(
-            Modifier.fillMaxSize().focusRequester(content).focusProperties {
+            Modifier.fillMaxSize().padding(start = if (Device.touch) 78.dp else 0.dp).focusRequester(content).focusProperties {
                 exit = { d ->
                     when (d) {
                         FocusDirection.Left -> dock[HomeData.tab]
@@ -226,8 +226,8 @@ fun TabsScreen() {
             }
         }
         Column(
-            Modifier.align(Alignment.CenterStart).padding(start = 14.dp).width(if (open) 164.dp else 48.dp)
-                .graphicsLayer { alpha = if (open) 1f else 0f }
+            Modifier.align(Alignment.CenterStart).padding(start = 14.dp).width(if (Device.touch) 60.dp else if (open) 164.dp else 48.dp)
+                .graphicsLayer { alpha = if (open || Device.touch) 1f else 0f }
                 .onFocusChanged { open = it.hasFocus }
                 .onPreviewKeyEvent { e ->
                     if (e.nativeKeyEvent.keyCode != NativeKey.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
@@ -255,7 +255,7 @@ fun TabsScreen() {
                     val tint = if (f) Color.Black else if (selected) Orange else Muted
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(icon, name, Modifier.size(20.dp), tint = tint)
-                        KText(name, 14, tint, bold = f, lines = 1)
+                        if (!Device.touch) KText(name, 14, tint, bold = f, lines = 1)
                     }
                 }
             }

@@ -405,9 +405,22 @@ fun ReposScreen() {
             }
         }
         Column(Modifier.width(290.dp).padding(top = 40.dp, end = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            KText("Add from your phone", 16, bold = true)
+            if (Device.touch) {
+                KText("Add a repo", 16, bold = true)
+                KButton("Paste a repo link", focusKey = "repos:paste", solid = true) {
+                    askText(context, "CloudStream or Aniyomi repo link") { url ->
+                        if (url.isBlank()) return@askText
+                        ExtUi.scope.launch {
+                            runCatching { Exts.addRepo(url).also { ExtUi.available = null } }
+                                .onSuccess { android.widget.Toast.makeText(context, "Added the ${it.kind.label} repo ${it.name}", android.widget.Toast.LENGTH_LONG).show() }
+                                .onFailure { android.widget.Toast.makeText(context, it.message ?: "Couldn't add that repo", android.widget.Toast.LENGTH_LONG).show() }
+                        }
+                    }
+                }
+                KText("Or from your phone", 14, Muted, modifier = Modifier.padding(top = 14.dp))
+            } else KText("Add from your phone", 16, bold = true)
             Tile(focusKey = "repos:qr", grow = 1f, outline = false, onClick = {}) { _ ->
-                PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi as this TV.")
+                PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi as ${Device.name}.")
             }
         }
     }

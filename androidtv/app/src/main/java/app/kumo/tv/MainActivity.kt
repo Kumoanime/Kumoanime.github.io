@@ -29,6 +29,7 @@ class KumoApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        Device.init(this)
         CloudStream.init(this)
         Aniyomi.init(this)
     }
