@@ -458,14 +458,14 @@ fun AvatarsScreen() {
                 KText(search?.let { "Characters matching “$it”" } ?: "The most popular anime characters", 13, Muted)
             }
             KButton("Search characters", focusKey = "avatars:search") { askText(context, "Character name", search ?: "") { search = it.ifBlank { null } } }
-            if (Store.avatar != null) KButton("Remove") { Store.setAvatar(null); toast(context, "Avatar removed") }
+            if (Store.avatar != null) KButton("Remove") { Store.chooseAvatar(null); toast(context, "Avatar removed") }
         }
         Spacer(Modifier.height(16.dp))
         LazyVerticalGrid(GridCells.Adaptive(118.dp), state = grid, contentPadding = PaddingValues(bottom = 60.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             itemsIndexed(list, key = { _, c -> c.image }) { _, c ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Tile(Modifier.size(104.dp), radius = 52.dp, grow = 1.08f, background = Surface, onClick = {
-                        Store.setAvatar(c.image); toast(context, "Avatar set to ${c.name}"); Nav.pop()
+                        Store.chooseAvatar(c.image); toast(context, "Avatar set to ${c.name}"); Nav.pop()
                     }) { _ ->
                         AsyncImage(c.image, c.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         if (c.image == Store.avatar) Box(Modifier.fillMaxSize().background(Color(0x66FF8A1F)))

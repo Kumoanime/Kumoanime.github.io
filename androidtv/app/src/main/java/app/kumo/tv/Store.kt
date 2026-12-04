@@ -128,7 +128,7 @@ object Store {
     var avatar by mutableStateOf<String?>(null)
         private set
 
-    fun setAvatar(url: String?) {
+    fun chooseAvatar(url: String?) {
         avatar = url
         sp.edit().putString("avatar", url).putLong("avatarAt", now()).apply()
         scheduleSync()
