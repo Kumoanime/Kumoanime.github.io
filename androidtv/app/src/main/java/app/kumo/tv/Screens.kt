@@ -357,9 +357,9 @@ fun TabsScreen() {
             }
             if (email != null) Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KButton("Sync now", focusKey = "acct:first", requester = firstAccount) { scope.launch { Store.sync() } }
-                KButton("Change avatar") { closeAccount(); Nav.push(Route.Avatars) }
                 KButton("Log out") { closeAccount(); Store.logout() }
             }
+            if (email != null) KButton("Change avatar", Modifier.padding(start = 6.dp, bottom = 6.dp)) { closeAccount(); Nav.push(Route.Avatars) }
             // A phone login removes the QR that had focus, so hand it to Sync now.
             LaunchedEffect(email != null) { withFrameNanos { }; runCatching { firstAccount.requestFocus() } }
         }
