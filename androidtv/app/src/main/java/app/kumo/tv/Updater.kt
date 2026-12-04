@@ -74,13 +74,22 @@ object Updater {
         return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
     }
 
+    private var checkedAt = 0L
+
     /** Runs while the app is open: at start-up, then every six hours. */
     suspend fun watch(context: Context) {
         delay(8_000)
         while (true) {
-            runCatching { check(context) }.onFailure { Log.d("KumoUpdate", "check failed: ${it.message}") }
+            checkIfDue(context, 0)
             delay(6 * 3600_000L)
         }
+    }
+
+    /** Also called whenever Kumo comes back on screen: pressing Home doesn't restart it. */
+    suspend fun checkIfDue(context: Context, minGap: Long = 15 * 60_000L) {
+        if (ready != null || progress != null || System.currentTimeMillis() - checkedAt < minGap) return
+        checkedAt = System.currentTimeMillis()
+        runCatching { check(context) }.onFailure { Log.d("KumoUpdate", "check failed: ${it.message}") }
     }
 
     private suspend fun check(context: Context) = withContext(Dispatchers.IO) {
@@ -181,7 +190,7 @@ object Updater {
 fun UpdatePrompt() {
     val r = Updater.ready ?: return
     val busy = Updater.progress != null
-    if (!busy && (Updater.later || Nav.stack.last() is Route.Player || Nav.stack.last() is Route.Watch)) return
+    if (!busy && (Updater.later || !Splash.done || Nav.stack.last() is Route.Player || Nav.stack.last() is Route.Watch)) return
     val context = LocalContext.current
     val first = remember { FocusRequester() }
     LaunchedEffect(busy) { if (!busy) { withFrameNanos { }; runCatching { first.requestFocus() } } }

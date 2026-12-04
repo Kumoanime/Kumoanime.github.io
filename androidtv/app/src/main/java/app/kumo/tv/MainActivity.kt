@@ -165,6 +165,9 @@ class MainActivity : ComponentActivity() {
         // While Kumo is on screen, pick up what was watched on other devices every two minutes.
         poll?.cancel()
         poll = lifecycleScope.launch { while (true) { runCatching { Store.sync() }; kotlinx.coroutines.delay(120_000) } }
+        // Coming back to Kumo: offer an update that was skipped with Later, and look for a new one.
+        Updater.later = false
+        lifecycleScope.launch { kotlinx.coroutines.delay(3_000); Updater.checkIfDue(applicationContext) }
         AniListSync.flush()
     }
 
