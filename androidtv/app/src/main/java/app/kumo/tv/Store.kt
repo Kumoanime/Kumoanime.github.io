@@ -132,7 +132,7 @@ object Store {
         avatar = url
         sp.edit().putString("avatar", url).putLong("avatarAt", now()).apply()
         scheduleSync()
-        scope.launch { runCatching { Social.saveAvatar(url) } }
+        scope.launch { runCatching { Profiles.saveAvatar(url) } }
     }
 
     /** The signed-in user's id and request headers, for Community. */
@@ -325,7 +325,8 @@ object Store {
 
     // ---- account: Supabase auth and the user_data table ----
     private const val URL = "https://xaiwuqyudxmypdairyab.supabase.co"
-    private const val KEY = "sb_publishable_XH_vVGedmDfC0KTNUqpWbA_q35TWZXL"
+    /** The project's publishable key: public by design, every request also needs RLS to allow it. */
+    const val KEY = "sb_publishable_XH_vVGedmDfC0KTNUqpWbA_q35TWZXL"
     private const val ADDONS_KEY = "_addons"
     private const val REPOS_KEY = "_repos"
     private const val REMOVED_KEY = "_removed"
@@ -340,18 +341,22 @@ object Store {
         accountEmail = sp.getString("email", null)
     }
 
-    suspend fun login(email: String, password: String) {
+    /** Logs in with an email, or a username (looked up by the database only if the password is right). */
+    suspend fun login(who: String, password: String) {
+        val email = if (who.contains("@") && !who.startsWith("@")) who.trim()
+            else Profiles.emailFor(who, password) ?: throw Exception("Wrong username or password")
         val body = JSONObject().put("email", email).put("password", password).toString()
         val r = Net.post("$URL/auth/v1/token?grant_type=password", body, anon)
         if (!r.ok) throw Exception(runCatching { JSONObject(r.body).let { it.str("error_description") ?: it.str("msg") } }.getOrNull() ?: "Couldn't log in")
         keep(JSONObject(r.body))
         sync()
+        runCatching { Profiles.load() }
     }
 
     fun logout() {
         sp.edit().remove("access").remove("refresh").remove("user").remove("email").remove("expires").apply()
         accountEmail = null; syncState = ""
-        Social.signedOut()
+        Profiles.signedOut()
     }
 
     private suspend fun token(): String? {

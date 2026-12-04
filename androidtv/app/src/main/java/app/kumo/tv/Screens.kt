@@ -1,5 +1,6 @@
 package app.kumo.tv
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -136,7 +137,7 @@ object HomeData {
     var focusedRow by mutableIntStateOf(0)
     val contentFocus = FocusRequester()
     val accountFocus = FocusRequester()
-    val dockFocus = List(6) { FocusRequester() }
+    val dockFocus = List(5) { FocusRequester() }
     val rowKeys = HashMap<Int, List<String>>()
     val rowStates = HashMap<Int, LazyListState>()
     var moving = false
@@ -207,7 +208,7 @@ object HomeData {
 
 private val Tabs = listOf(
     "Home" to Icons.Filled.Home, "Search" to Icons.Filled.Search,
-    "Watching" to Icons.Filled.Favorite, "Community" to CommunityIcon, "Extensions" to Icons.Filled.Build, "Settings" to Icons.Filled.Settings,
+    "Watching" to Icons.Filled.Favorite, "Extensions" to Icons.Filled.Build, "Settings" to Icons.Filled.Settings,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -260,8 +261,7 @@ fun TabsScreen() {
                 0 -> HomeScreen()
                 1 -> SearchScreen()
                 2 -> WatchingScreen()
-                3 -> CommunityScreen()
-                4 -> ExtensionsScreen()
+                3 -> ExtensionsScreen()
                 else -> SettingsScreen()
             }
         }
@@ -307,6 +307,12 @@ fun TabsScreen() {
             if (av != null) AsyncImage(av, "Account", Modifier.fillMaxSize().padding(if (f) 3.dp else 0.dp).clip(RoundedCornerShape(21.dp)), contentScale = ContentScale.Crop)
             else Icon(Icons.Filled.Person, "Account", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Color.White)
         }
+        // The username sits under the avatar.
+        Profiles.me?.username?.let { name ->
+            KText("@$name", 11, Color.White, bold = true, lines = 1,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 18.dp).widthIn(max = 150.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+        }
         Box(Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 76.dp).size(42.dp)) {
             Tile(
                 Modifier.fillMaxSize().focusProperties { down = content; right = HomeData.accountFocus; left = dock[HomeData.tab] },
@@ -330,13 +336,14 @@ fun TabsScreen() {
             KText("Account", 14, Muted, bold = true, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
             Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (email != null) {
-                    KText(email, 15, bold = true, lines = 1)
+                    KText(Profiles.me?.let { "@${it.username}" } ?: email, 15, bold = true, lines = 1)
+                    if (Profiles.me != null) KText(email, 12, Muted, lines = 1)
                     KText("Watching and progress are saved to your account. ${Store.syncState}", 12, Muted)
                 } else {
                     // Holds focus only: the panel needs something focused while the QR shows.
                     if (Device.touch) {
                         KButton("Log in here", focusKey = "acct:login", solid = true, requester = firstAccount) {
-                            askText(context, "Kumo account email") { mail ->
+                            askText(context, "Email or username") { mail ->
                                 if (mail.isBlank()) return@askText
                                 askText(context, "Password", password = true) { pass ->
                                     if (pass.isEmpty()) return@askText
@@ -359,7 +366,10 @@ fun TabsScreen() {
                 KButton("Sync now", focusKey = "acct:first", requester = firstAccount) { scope.launch { Store.sync() } }
                 KButton("Log out") { closeAccount(); Store.logout() }
             }
-            if (email != null) KButton("Change avatar", Modifier.padding(start = 6.dp, bottom = 6.dp)) { closeAccount(); Nav.push(Route.Avatars) }
+            if (email != null) Row(Modifier.padding(start = 6.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KButton("Change avatar") { closeAccount(); Nav.push(Route.Avatars) }
+                KButton(if (Profiles.me == null) "Choose username" else "Change username") { askUsername(context) }
+            }
             // A phone login removes the QR that had focus, so hand it to Sync now.
             LaunchedEffect(email != null) { withFrameNanos { }; runCatching { firstAccount.requestFocus() } }
         }
@@ -1023,7 +1033,7 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                     }
                     m.trailer?.let { trailer -> KButton("▶ Trailer", focusKey = "show:trailer") { openTrailer(context, trailer) } }
                     KButton("Related", focusKey = "show:related") { Nav.push(Route.Related(m.id)) }
-                    KButton("Reviews", focusKey = "show:reviews") { Nav.push(Route.Reviews(m.id)) }
+                    KButton("Comments", focusKey = "show:comments") { Nav.push(Route.Comments(m.id)) }
                 }
                 if (seasons.size > 1) {
                     // Every season of the show in one place. Switching replaces this page, so Back still leaves the show.

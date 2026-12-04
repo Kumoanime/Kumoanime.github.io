@@ -138,7 +138,7 @@ class PairServer(private val token: String, private val mode: PairMode, private 
 
     private fun fields() = if (mode == PairMode.ANILIST) """<h2>AniList</h2><p><a style="color:#ff8a1f" target="_blank" rel="noopener" href="${AniListSync.authorizeUrl}">1. Sign in to AniList and approve Kumo</a></p>
 <label>2. Copy the code it shows, then paste it here<textarea name="token" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
-    else if (mode == PairMode.LOGIN) """<h2>Kumo account</h2><label>Email<input name="email" type="email" autocomplete="username" autocapitalize="none"></label>
+    else if (mode == PairMode.LOGIN) """<h2>Kumo account</h2><label>Email or username<input name="email" type="text" autocomplete="username" autocapitalize="none" autocorrect="off"></label>
 <label>Password<input name="password" type="password" autocomplete="current-password"></label>"""
     else """<h2>Extension repos</h2><label>Paste CloudStream or Aniyomi repo links, one per line<textarea name="addons" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
 

@@ -55,10 +55,7 @@ sealed class Route {
     data class Related(val id: Int) : Route()
     data class More(val key: String) : Route()
     data object Avatars : Route()
-    data class Compose(val animeId: Int? = null, val parent: Long? = null, val review: Boolean = false) : Route()
-    data class Thread(val id: Long) : Route()
-    data class Profile(val id: String) : Route()
-    data class Reviews(val id: Int) : Route()
+    data class Comments(val id: Int) : Route()
 }
 
 object Nav {
@@ -102,10 +99,7 @@ class MainActivity : ComponentActivity() {
                         is Route.Related -> RelatedScreen(r.id)
                         is Route.More -> MoreScreen(r.key)
                         Route.Avatars -> AvatarsScreen()
-                        is Route.Compose -> ComposeScreen(r)
-                        is Route.Thread -> androidx.compose.runtime.key(r.id) { ThreadScreen(r.id) }
-                        is Route.Profile -> androidx.compose.runtime.key(r.id) { ProfileScreen(r.id) }
-                        is Route.Reviews -> androidx.compose.runtime.key(r.id) { ReviewsScreen(r.id) }
+                        is Route.Comments -> androidx.compose.runtime.key(r.id) { CommentsScreen(r.id) }
                     }
                     if (Splash.done) UpdatePrompt()
                     if (!Splash.done) SplashScreen()
@@ -174,7 +168,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // While Kumo is on screen, pick up what was watched on other devices every two minutes.
         poll?.cancel()
-        poll = lifecycleScope.launch { while (true) { runCatching { Store.sync() }; kotlinx.coroutines.delay(120_000) } }
+        poll = lifecycleScope.launch { runCatching { Profiles.load() }; while (true) { runCatching { Store.sync() }; kotlinx.coroutines.delay(120_000) } }
         // Coming back to Kumo: offer an update that was skipped with Later, and look for a new one.
         Updater.later = false
         lifecycleScope.launch { kotlinx.coroutines.delay(3_000); Updater.checkIfDue(applicationContext) }
