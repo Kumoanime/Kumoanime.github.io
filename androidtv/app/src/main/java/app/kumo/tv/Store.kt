@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +28,9 @@ object Store {
     private lateinit var sp: SharedPreferences
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var syncJob: Job? = null
+    private val syncLock = kotlinx.coroutines.sync.Mutex()
+    private var syncing = false
+    private var lastSync = 0L
 
     var progress = JSONObject(); private set
     var watchlist = JSONObject(); private set
@@ -303,6 +307,7 @@ object Store {
     private const val KEY = "sb_publishable_XH_vVGedmDfC0KTNUqpWbA_q35TWZXL"
     private const val ADDONS_KEY = "_addons"
     private const val REPOS_KEY = "_repos"
+    private const val REMOVED_KEY = "_removed"
     private val anon get() = mapOf("apikey" to KEY)
 
     private fun keep(o: JSONObject) {
@@ -351,7 +356,12 @@ object Store {
         persist()
     }
 
-    suspend fun sync() {
+    suspend fun sync() = syncLock.withLock {
+        syncing = true
+        try { syncOnce() } finally { syncing = false; lastSync = System.currentTimeMillis() }
+    }
+
+    private suspend fun syncOnce() {
         val access = token() ?: return
         val user = sp.getString("user", null) ?: return
         val auth = anon + ("Authorization" to "Bearer $access")
@@ -364,6 +374,11 @@ object Store {
             val cloud = row?.optJSONObject("progress")?.remove(ADDONS_KEY) as? JSONObject
             withContext(Dispatchers.Main) { mergeAddons(cloud) }
             RepoSync.merge(row?.optJSONObject("progress")?.remove(REPOS_KEY) as? JSONObject)
+            // Shows taken off Watching on any device, so the others drop them too.
+            (row?.optJSONObject("progress")?.remove(REMOVED_KEY) as? JSONObject)?.let { cloudGone ->
+                keys(cloudGone).forEach { r -> if (cloudGone.optLong(r) > removed.optLong(r)) removed.put(r, cloudGone.optLong(r)) }
+                keys(removed).forEach { r -> if (watchlist.has(r) && (watchlist.optJSONObject(r)?.optLong("added") ?: 0L) < removed.optLong(r)) watchlist.remove(r) }
+            }
             merge(row)
             push(user, auth)
         }.onFailure { syncState = fail }
@@ -372,7 +387,7 @@ object Store {
     private suspend fun push(user: String, auth: Map<String, String>) {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
         val list = withContext(Dispatchers.Main) { JSONArray().also { a -> addons.forEach { a.put(it.toJson()) } } }
-        val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list)).put(REPOS_KEY, RepoSync.log())
+        val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list)).put(REPOS_KEY, RepoSync.log()).put(REMOVED_KEY, removed)
         val row = JSONObject().put("user_id", user).put("watchlist", watchlist).put("progress", saved).put("updated_at", iso)
         val r = Net.post("$URL/rest/v1/user_data?on_conflict=user_id", JSONArray().put(row).toString(), auth + ("Prefer" to "resolution=merge-duplicates"))
         syncState = if (r.ok) "Synced" else "Couldn't sync. Check the connection."
@@ -383,9 +398,20 @@ object Store {
         }
     }
 
+    /**
+     * Sends changes soon, but at most once a minute: progress saves every few
+     * seconds while playing, and the other devices should still see it mid-episode.
+     */
     private fun scheduleSync() {
+        if (accountEmail == null || syncing || syncJob?.isActive == true) return
+        val wait = (60_000 - (System.currentTimeMillis() - lastSync)).coerceIn(3_000, 60_000)
+        syncJob = scope.launch { delay(wait); sync() }
+    }
+
+    /** Leaving the player: send where you stopped straight away. */
+    fun syncNow() {
         if (accountEmail == null) return
         syncJob?.cancel()
-        syncJob = scope.launch { delay(5000); sync() }
+        syncJob = scope.launch { sync() }
     }
 }

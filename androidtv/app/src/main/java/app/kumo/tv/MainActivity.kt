@@ -147,14 +147,24 @@ class MainActivity : ComponentActivity() {
         if (hasFocus && Device.touch) fullScreen()
     }
 
+    override fun onStop() {
+        super.onStop()
+        poll?.cancel()
+        Store.syncNow()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         addFromIntent(intent)
     }
 
+    private var poll: kotlinx.coroutines.Job? = null
+
     override fun onStart() {
         super.onStart()
-        lifecycleScope.launch { Store.sync() }
+        // While Kumo is on screen, pick up what was watched on other devices every two minutes.
+        poll?.cancel()
+        poll = lifecycleScope.launch { while (true) { runCatching { Store.sync() }; kotlinx.coroutines.delay(120_000) } }
         AniListSync.flush()
     }
 

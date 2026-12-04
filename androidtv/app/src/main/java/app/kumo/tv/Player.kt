@@ -244,7 +244,7 @@ fun PlayerScreen(session: PlaySession) {
         }
         lifecycle.addObserver(standby)
         player.addListener(listener)
-        onDispose { lifecycle.removeObserver(standby); save(); player.removeListener(listener); player.release() }
+        onDispose { lifecycle.removeObserver(standby); save(); Store.syncNow(); player.removeListener(listener); player.release() }
     }
 
     // Load the current source, resuming where this episode was left. A source
