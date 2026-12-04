@@ -376,6 +376,7 @@ object Aniyomi {
                                         url = v.videoUrl,
                                         filename = null,
                                         subtitles = v.subtitleTracks.map { Subtitle(it.url, it.lang) },
+                                        audioTracks = v.audioTracks.map { Subtitle(it.url, it.lang) },
                                         headers = headers,
                                         audioHint = guessAudio(hit.title, hoster, v.videoTitle),
                                         hls = v.videoUrl.substringBefore('?').endsWith(".m3u8", true),

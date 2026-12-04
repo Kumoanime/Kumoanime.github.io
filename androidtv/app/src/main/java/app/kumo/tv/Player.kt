@@ -94,6 +94,27 @@ private const val KUMO_AGENT = "Kumo/1.0 (Android TV)"
 /** One per player, so each source can bring its own request headers. */
 @UnstableApi
 private val httpFactories = java.util.WeakHashMap<ExoPlayer, DefaultHttpDataSource.Factory>()
+@UnstableApi
+private val sourceFactories = java.util.WeakHashMap<ExoPlayer, DefaultMediaSourceFactory>()
+
+/**
+ * The stream's video, plus any audio that comes as separate files, played together.
+ * Each separate audio file becomes a choice under Audio.
+ */
+@OptIn(UnstableApi::class)
+private fun play(player: ExoPlayer, item: MediaItem, s: Stream, startMs: Long) {
+    val factory = sourceFactories[player]
+    if (s.audioTracks.isEmpty() || factory == null) { player.setMediaItem(item, startMs); return }
+    val audio = s.audioTracks.take(8).mapIndexed { i, t ->
+        val path = t.url.substringBefore('?').lowercase()
+        val b = MediaItem.Builder().setUri(t.url).setMediaId("audio$i")
+        if (path.endsWith(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (path.endsWith(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD)
+        factory.createMediaSource(b.build())
+    }
+    val merged = androidx.media3.exoplayer.source.MergingMediaSource(true, true, factory.createMediaSource(item), *audio.toTypedArray())
+    player.setMediaSource(merged, startMs)
+}
 
 /** CloudStream links often only answer with the Referer or User-Agent their site gave. */
 @OptIn(UnstableApi::class)
@@ -117,11 +138,12 @@ private fun buildPlayer(context: android.content.Context): ExoPlayer {
         .setTargetBufferBytes(64 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(false)
         .build()
+    val sources = DefaultMediaSourceFactory(context).setDataSourceFactory(http)
     return ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-        .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(http))
+        .setMediaSourceFactory(sources)
         .setLoadControl(load)
         .setSeekForwardIncrementMs(10_000)
-        .build().also { httpFactories[it] = http }
+        .build().also { httpFactories[it] = http; sourceFactories[it] = sources }
 }
 
 @OptIn(UnstableApi::class)
@@ -235,7 +257,11 @@ fun PlayerScreen(session: PlaySession) {
                 val noAudio = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, true)
                 // 10-bit H.264 has no decoder here at all, and trying it can hang on a black screen.
                 val hi10 = tracks.groups.any { g -> g.type == C.TRACK_TYPE_VIDEO && (0 until g.length).all { g.getTrackFormat(it).codecs?.lowercase()?.let { c -> listOf("avc1.6e", "avc1.7a", "avc1.f4").any(c::startsWith) } == true } }
+                // A stream with a picture but no sound at all (its audio was a separate file it didn't name).
+                val silent = tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.containsType(C.TRACK_TYPE_AUDIO)
+                if (silent) android.util.Log.d("KumoPlay", "no audio track in this stream")
                 if (hi10) currentNext("That video is 10-bit H.264, which this TV can't play.")
+                else if (silent) currentNext("That stream had no sound.")
                 else if (noVideo) currentNext("This TV can't decode that video.")
                 else if (noAudio) currentNext("This TV can't decode that audio.")
             }
@@ -269,7 +295,7 @@ fun PlayerScreen(session: PlaySession) {
         val d = saved?.optDouble("d", 0.0) ?: 0.0
         val startMs = if (t > 0 && d > 0 && t / d < 0.92) (t * 1000).toLong() else 0L
         useHeaders(player, row.stream.headers)
-        player.setMediaItem(itemFor(row.stream, key, session.subtitles), startMs)
+        play(player, itemFor(row.stream, key, session.subtitles), row.stream, startMs)
         player.playWhenReady = true
         player.prepare()
         delay(30_000)

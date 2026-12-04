@@ -92,6 +92,8 @@ data class Stream(
     val audioHint: Audio? = null,
     val hls: Boolean = false,
     val dash: Boolean = false,
+    /** Audio that comes as separate files beside a video-only stream (url, language). */
+    val audioTracks: List<Subtitle> = emptyList(),
 ) {
     val label get() = name?.replace("\n", " ") ?: "Source"
     val detail get() = (title ?: description ?: filename ?: "").replace("\n", " · ")
