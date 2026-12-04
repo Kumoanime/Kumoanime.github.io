@@ -1,5 +1,7 @@
 package app.kumo.tv
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
@@ -264,7 +266,7 @@ fun TabsScreen() {
             Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 24.dp).size(42.dp)
                 .focusProperties { down = content; left = bell },
             focusKey = "account", requester = HomeData.accountFocus, radius = 21.dp, grow = 1.08f, outline = false,
-            background = Color(0x99202026), focusedBackground = Color.White, onClick = { account = true },
+            background = Color(0x99202026), focusedBackground = Color.White, onClick = { if (account) closeAccount() else { if (news) closeNews(); account = true } },
         ) { f ->
             Icon(Icons.Filled.Person, "Account", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Color.White)
         }
@@ -272,7 +274,7 @@ fun TabsScreen() {
             Tile(
                 Modifier.fillMaxSize().focusProperties { down = content; right = HomeData.accountFocus; left = dock[HomeData.tab] },
                 focusKey = "bell", requester = bell, radius = 21.dp, grow = 1.08f, outline = false,
-                background = Color(0x99202026), focusedBackground = Color.White, onClick = { news = true },
+                background = Color(0x99202026), focusedBackground = Color.White, onClick = { if (news) closeNews() else { if (account) closeAccount(); news = true } },
             ) { f ->
                 Icon(Icons.Filled.Notifications, "New episodes", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Color.White)
             }
@@ -282,6 +284,10 @@ fun TabsScreen() {
                 contentAlignment = Alignment.Center,
             ) { KText(unread.toString(), 10, Color.Black, bold = true) }
         }
+        // On a tablet, tapping anywhere outside an open panel closes it.
+        if (Device.touch && (account || news)) Box(
+            Modifier.fillMaxSize().padding(top = 64.dp).pointerInput(Unit) { detectTapGestures { if (account) closeAccount(); if (news) closeNews() } },
+        )
         if (account) TopPanel(firstAccount, 300.dp) {
             val email = Store.accountEmail
             KText("Account", 14, Muted, bold = true, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
@@ -291,8 +297,24 @@ fun TabsScreen() {
                     KText("Watching and progress are saved to your account. ${Store.syncState}", 12, Muted)
                 } else {
                     // Holds focus only: the panel needs something focused while the QR shows.
-                    Tile(requester = firstAccount, grow = 1f, outline = false, onClick = {}) {
-                        PhoneQr(PairMode.LOGIN, 190.dp, "Scan to log in from your phone. It needs to be on the same WiFi as this TV.")
+                    if (Device.touch) {
+                        KButton("Log in here", focusKey = "acct:login", solid = true, requester = firstAccount) {
+                            askText(context, "Kumo account email") { mail ->
+                                if (mail.isBlank()) return@askText
+                                askText(context, "Password", password = true) { pass ->
+                                    if (pass.isEmpty()) return@askText
+                                    scope.launch {
+                                        runCatching { Store.login(mail, pass) }
+                                            .onSuccess { Toast.makeText(context, "Logged in as $mail", Toast.LENGTH_LONG).show() }
+                                            .onFailure { Toast.makeText(context, "Login failed: ${it.message}", Toast.LENGTH_LONG).show() }
+                                    }
+                                }
+                            }
+                        }
+                        KText("Or scan with your phone", 12, Muted, modifier = Modifier.padding(top = 6.dp))
+                        PhoneQr(PairMode.LOGIN, 160.dp, "It needs to be on the same WiFi.")
+                    } else Tile(requester = firstAccount, grow = 1f, outline = false, onClick = {}) {
+                        PhoneQr(PairMode.LOGIN, 190.dp, "Scan to log in from your phone. It needs to be on the same WiFi.")
                     }
                 }
             }
@@ -773,7 +795,7 @@ fun LinkAniListScreen() {
             if (name != null) KButton("Unlink", focusKey = "anilist:unlink") { Store.clearAniList() }
             else KText("Scan the code with your phone to start.", 13, Muted)
         }
-        if (name == null) PhoneQr(PairMode.ANILIST, 220.dp, "Your phone needs to be on the same WiFi as this TV.")
+        if (name == null) PhoneQr(PairMode.ANILIST, 220.dp, "Your phone needs to be on the same WiFi.")
     }
 }
 

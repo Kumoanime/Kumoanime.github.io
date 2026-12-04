@@ -302,6 +302,7 @@ object Store {
     private const val URL = "https://xaiwuqyudxmypdairyab.supabase.co"
     private const val KEY = "sb_publishable_XH_vVGedmDfC0KTNUqpWbA_q35TWZXL"
     private const val ADDONS_KEY = "_addons"
+    private const val REPOS_KEY = "_repos"
     private val anon get() = mapOf("apikey" to KEY)
 
     private fun keep(o: JSONObject) {
@@ -362,6 +363,7 @@ object Store {
             // The add-ons travel inside the progress column under a key of their own.
             val cloud = row?.optJSONObject("progress")?.remove(ADDONS_KEY) as? JSONObject
             withContext(Dispatchers.Main) { mergeAddons(cloud) }
+            RepoSync.merge(row?.optJSONObject("progress")?.remove(REPOS_KEY) as? JSONObject)
             merge(row)
             push(user, auth)
         }.onFailure { syncState = fail }
@@ -370,7 +372,7 @@ object Store {
     private suspend fun push(user: String, auth: Map<String, String>) {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
         val list = withContext(Dispatchers.Main) { JSONArray().also { a -> addons.forEach { a.put(it.toJson()) } } }
-        val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list))
+        val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list)).put(REPOS_KEY, RepoSync.log())
         val row = JSONObject().put("user_id", user).put("watchlist", watchlist).put("progress", saved).put("updated_at", iso)
         val r = Net.post("$URL/rest/v1/user_data?on_conflict=user_id", JSONArray().put(row).toString(), auth + ("Prefer" to "resolution=merge-duplicates"))
         syncState = if (r.ok) "Synced" else "Couldn't sync. Check the connection."

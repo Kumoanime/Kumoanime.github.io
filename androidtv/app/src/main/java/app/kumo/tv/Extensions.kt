@@ -118,7 +118,7 @@ object Exts {
     }
 
     /** Works out which kind of repo a pasted link is. */
-    suspend fun addRepo(raw: String): RepoEntry {
+    private suspend fun addRepoOnly(raw: String): RepoEntry {
         if (!CloudStream.looksLikeRepo(raw)) {
             runCatching { Aniyomi.addRepo(raw) }.getOrNull()?.let { return RepoEntry(ExtKind.ANIYOMI, it.url, it.name, "", it) }
         }
@@ -126,10 +126,15 @@ object Exts {
         return RepoEntry(ExtKind.CLOUDSTREAM, r.url, r.name, r.description, r)
     }
 
-    fun removeRepo(r: RepoEntry) = when (val x = r.source) {
-        is CloudStream.Repo -> CloudStream.removeRepo(x)
-        is Aniyomi.Repo -> Aniyomi.removeRepo(x)
-        else -> Unit
+    /** Adds a repo and remembers it for the account, so other devices get it too. */
+    suspend fun addRepo(raw: String): RepoEntry = addRepoOnly(raw).also { RepoSync.mark(it.url, true) }
+
+    fun removeRepo(r: RepoEntry) {
+        RepoSync.mark(r.url, false)
+        when (val x = r.source) {
+            is CloudStream.Repo -> CloudStream.removeRepo(x)
+            is Aniyomi.Repo -> Aniyomi.removeRepo(x)
+        }
     }
 
     suspend fun install(e: ExtEntry) = when (val x = e.source) {
@@ -353,7 +358,7 @@ fun ExtensionsScreen() {
                     PhoneQr(PairMode.ADDONS, 200.dp, "")
                     Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         KText("Add a repo from your phone", 20, bold = true)
-                        KText("Scan this code with your phone, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi as this TV.", 15, Muted)
+                        KText("Scan this code with your phone, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi.", 15, Muted)
                         KText("Later you can add more with “Add repo” above.", 13, Muted)
                     }
                 }
@@ -420,8 +425,45 @@ fun ReposScreen() {
                 KText("Or from your phone", 14, Muted, modifier = Modifier.padding(top = 14.dp))
             } else KText("Add from your phone", 16, bold = true)
             Tile(focusKey = "repos:qr", grow = 1f, outline = false, onClick = {}) { _ ->
-                PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi as ${Device.name}.")
+                PhoneQr(PairMode.ADDONS, 220.dp, "Scan, then paste your CloudStream or Aniyomi repo links. Your phone needs to be on the same WiFi.")
             }
         }
+    }
+}
+
+/**
+ * Repos travel with the Kumo account. Each device keeps a log of when every repo
+ * link was added or removed; syncing merges the logs, newest change winning, and
+ * applies the result here.
+ */
+object RepoSync {
+    private lateinit var sp: android.content.SharedPreferences
+
+    fun init(context: Context) { sp = context.getSharedPreferences("kumo_reposync", Context.MODE_PRIVATE) }
+
+    fun log(): org.json.JSONObject = runCatching { org.json.JSONObject(sp.getString("log", "{}")!!) }.getOrDefault(org.json.JSONObject())
+
+    fun mark(url: String, on: Boolean) {
+        val l = log().put(url, org.json.JSONObject().put("on", on).put("t", System.currentTimeMillis()))
+        sp.edit().putString("log", l.toString()).apply()
+    }
+
+    suspend fun merge(remote: org.json.JSONObject?) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        val l = log()
+        // Repos added before syncing existed: kept, but any removal elsewhere wins.
+        Exts.repos().forEach { if (!l.has(it.url)) l.put(it.url, org.json.JSONObject().put("on", true).put("t", 1L)) }
+        remote?.keys()?.forEach { u ->
+            val r = remote.optJSONObject(u) ?: return@forEach
+            if (r.optLong("t") > (l.optJSONObject(u)?.optLong("t") ?: 0L)) l.put(u, r)
+        }
+        sp.edit().putString("log", l.toString()).apply()
+        var changed = false
+        l.keys().forEach { u ->
+            val on = l.getJSONObject(u).optBoolean("on")
+            val here = Exts.repos().firstOrNull { it.url == u }
+            if (on && here == null) runCatching { Exts.addRepo(u) }.onSuccess { changed = true }
+            else if (!on && here != null) { Exts.removeRepo(here); changed = true }
+        }
+        if (changed) ExtUi.available = null
     }
 }

@@ -30,6 +30,7 @@ class KumoApp : Application(), ImageLoaderFactory {
         super.onCreate()
         Store.init(this)
         Device.init(this)
+        RepoSync.init(this)
         CloudStream.init(this)
         Aniyomi.init(this)
     }
@@ -77,6 +78,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         addFromIntent(intent)
         Sounds.load(this)
+        lifecycleScope.launch { Updater.watch(applicationContext) }
+        window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+        if (Device.touch) fullScreen()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Orange, background = Color.Black)) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -93,6 +97,7 @@ class MainActivity : ComponentActivity() {
                         is Route.Related -> RelatedScreen(r.id)
                         is Route.More -> MoreScreen(r.key)
                     }
+                    if (Splash.done) UpdatePrompt()
                     if (!Splash.done) SplashScreen()
                 }
             }
@@ -126,6 +131,20 @@ class MainActivity : ComponentActivity() {
             // Not in this coroutine: closing the activity cancels it.
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 300)
         }
+    }
+
+    /** Tablets: no status or navigation bar; a swipe from the edge brings them back for a moment. */
+    private fun fullScreen() {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && Device.touch) fullScreen()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
