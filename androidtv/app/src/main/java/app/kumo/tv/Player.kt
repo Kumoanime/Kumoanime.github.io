@@ -454,7 +454,8 @@ fun PlayerScreen(session: PlaySession) {
         val controls = ready && (paused || System.currentTimeMillis() < overlayUntil)
         if (ready && paused) Box(Modifier.fillMaxSize().background(Color(0x99000000)))
         if (!ready) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Orange, strokeWidth = 3.dp)
+            PlayerLoading(m.title, listOfNotNull(label, info?.title).joinToString("  ·  "),
+                if (index == 0) "Loading the stream…" else "Trying link ${index + 1} of ${session.candidates.size}…")
         } else if (buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Color.White, strokeWidth = 3.dp)
         } else if (paused && !touch) {
@@ -683,6 +684,21 @@ private fun BoxScope.PlayerPanel(tab: PlayerTab, onTab: (PlayerTab) -> Unit, row
                     }
                 }
             }
+        }
+    }
+}
+
+/** The player before the picture starts: title at the top, spinner, and what it's doing. */
+@Composable
+fun PlayerLoading(title: String, sub: String, status: String, spinning: Boolean = true) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(Modifier.align(Alignment.TopStart).padding(start = 36.dp, end = 36.dp, top = 24.dp)) {
+            KText(title, 20, bold = true, lines = 1)
+            KText(sub, 13, Color(0xFFD5D5DB), lines = 1)
+        }
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (spinning) CircularProgressIndicator(Modifier.size(40.dp), color = Orange, strokeWidth = 3.dp)
+            KText(status, 14, Muted)
         }
     }
 }

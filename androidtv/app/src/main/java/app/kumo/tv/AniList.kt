@@ -13,6 +13,9 @@ object AniList {
     private const val FIELDS = "id idMal title{romaji english} coverImage{large} bannerImage format status episodes seasonYear averageScore meanScore genres description(asHtml:false) nextAiringEpisode{episode airingAt} trailer{id site}"
     private val cache = HashMap<Int, Media>()
 
+    /** A show already fetched this session, without asking AniList again. */
+    fun cached(id: Int): Media? = cache[id]
+
     suspend fun graph(query: String, vars: JSONObject, headers: Map<String, String> = emptyMap()): JSONObject {
         val body = JSONObject().put("query", query).put("variables", vars).toString()
         var r = Net.post("https://graphql.anilist.co", body, headers)

@@ -1099,7 +1099,9 @@ private class EpisodeSources {
     fun play(ep: Int, list: List<StreamRow>) {
         val m = media ?: return
         val i = ids ?: return
-        Nav.push(Route.Player(PlaySession(m, ep, list, subtitles, i)))
+        // Takes the loading screen's place, so Back from the player goes straight to the show.
+        val session = Route.Player(PlaySession(m, ep, list, subtitles, i))
+        if (Nav.stack.last() is Route.Watch) Nav.replace(session) else Nav.push(session)
     }
 
     /** Waits for every extension, or 8 seconds after the first link arrives, so slow ones can't hold up playback. */
@@ -1142,18 +1144,19 @@ fun WatchScreen(r: Route.Watch) {
         val list = sources.ranked()
         if (list.isNotEmpty()) sources.play(r.ep, list)
     }
-    val m = sources.media
+    val m = sources.media ?: AniList.cached(r.id)
     val found = sources.rows.size
-    Box(Modifier.fillMaxSize()) {
-        m?.let { Backdrop(it) }
-        Centered(
-            when {
-                !Exts.anyEnabled() -> "Install an extension first, in Extensions."
-                sources.failed -> "Couldn't load episode ${r.ep}."
-                sources.done && found == 0 -> "No links found for episode ${r.ep}."
-                found > 0 -> "Starting episode ${r.ep}…  ($found link${if (found == 1) "" else "s"} found)"
-                else -> "Finding links for episode ${r.ep}…"
-            }
-        )
-    }
+    val stuck = !Exts.anyEnabled() || sources.failed || (sources.done && found == 0)
+    // Looks like the player while it loads, so the two read as one screen.
+    PlayerLoading(
+        m?.title ?: "", if (m?.isMovie == true) "Movie" else "Episode ${r.ep}",
+        when {
+            !Exts.anyEnabled() -> "Install an extension first, in Extensions."
+            sources.failed -> "Couldn't load episode ${r.ep}."
+            sources.done && found == 0 -> "No links found for episode ${r.ep}."
+            found > 0 -> "Found $found link${if (found == 1) "" else "s"}…"
+            else -> "Finding links…"
+        },
+        spinning = !stuck,
+    )
 }
