@@ -175,7 +175,7 @@ fun KButton(label: String, modifier: Modifier = Modifier, focusKey: String? = nu
     }
 }
 
-class Hero(val title: String, val image: String?, val meta: String, val text: String?)
+data class Hero(val title: String, val image: String?, val meta: String, val text: String?)
 
 class PosterItem(val key: String, val id: Int, val title: String, val image: String?, val sub: String, val pct: Float? = null, val rating: String? = null, val ep: Int? = null, val hero: Hero? = null, val caption: Boolean = true, val onRemove: (() -> Unit)? = null, val titleOnPoster: Boolean = false)
 

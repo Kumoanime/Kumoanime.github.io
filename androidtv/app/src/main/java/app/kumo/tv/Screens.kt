@@ -153,7 +153,14 @@ object HomeData {
     var slideAt = 0L
     private var slidesAt = 0L
 
-    fun preview(id: Int, hero: Hero) { heroTarget = hero; heroId = id; previewing = true; focusAt = System.currentTimeMillis() }
+    /**
+     * TV: moving onto a poster with the remote stops the slideshow on that show until
+     * focus leaves the rows. Focus Kumo places by itself (opening Home) doesn't count.
+     */
+    fun preview(id: Int, hero: Hero) {
+        if (Device.touch || System.currentTimeMillis() - Nav.moveAt > 800) return
+        heroTarget = hero; heroId = id; previewing = true; focusAt = System.currentTimeMillis()
+    }
 
     /** The id and banner text shown now. */
     fun shown(): Pair<Int, Hero>? {
@@ -524,7 +531,6 @@ fun HomeScreen() {
         while (true) {
             delay(1000)
             val now = System.currentTimeMillis()
-            if (HomeData.previewing && now - HomeData.focusAt > 10_000) { HomeData.previewing = false; HomeData.slideAt = now }
             val n = HomeData.slides.size
             if (!HomeData.previewing && n > 1 && now - HomeData.slideAt > 8_000) { HomeData.slide = (HomeData.slide + 1) % n; HomeData.slideAt = now }
             if (++tick % 300 == 0) HomeData.refreshSlides()
@@ -572,7 +578,7 @@ fun HomeScreen() {
     Column(Modifier.fillMaxSize()) {
     HeroText()
     LaunchedEffect(cont.size) { AniList.loadRatings(cont.mapNotNull { routeId(it.route) }) }
-    LazyColumn(rowKeys.weight(1f), state = HomeData.list, contentPadding = PaddingValues(bottom = 220.dp)) {
+    LazyColumn(rowKeys.weight(1f).onFocusChanged { if (!it.hasFocus && HomeData.previewing) { HomeData.previewing = false; HomeData.slideAt = System.currentTimeMillis() } }, state = HomeData.list, contentPadding = PaddingValues(bottom = 220.dp)) {
         if (cont.isNotEmpty()) item(key = "continue") {
             Rail(0, "continue", "Continue watching", cont.mapNotNull { c ->
                 val id = routeId(c.route) ?: return@mapNotNull null
