@@ -156,6 +156,7 @@ fun PlayerScreen(session: PlaySession) {
     val focus = remember { FocusRequester() }
 
     var index by remember { mutableIntStateOf(0) }
+    var tracksTick by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
     var ended by remember { mutableStateOf(false) }
     var time by remember { mutableDoubleStateOf(0.0) }
@@ -342,7 +343,6 @@ fun PlayerScreen(session: PlaySession) {
     // The Streams / Audio / Subtitles panel. Null when closed.
     var panel by remember { mutableStateOf<PlayerTab?>(null) }
     var lastTab by remember { mutableStateOf(PlayerTab.STREAMS) }
-    var tracksTick by remember { mutableIntStateOf(0) }
     val openPanel = { t: PlayerTab -> lastTab = t; panel = t }
     val closePanel = { panel = null; runCatching { focus.requestFocus() }; Unit }
     val touch = Device.touch
