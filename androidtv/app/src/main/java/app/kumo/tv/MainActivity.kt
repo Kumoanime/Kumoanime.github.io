@@ -33,6 +33,9 @@ class KumoApp : Application(), ImageLoaderFactory {
         RepoSync.init(this)
         CloudStream.init(this)
         Aniyomi.init(this)
+        Downloads.init(this)
+        // Picks up downloads that were still going when Kumo closed.
+        if (Device.touch) Downloads.manager()
     }
 
     // This TV has little memory, so artwork stays small and uncrossfaded.
@@ -56,6 +59,7 @@ sealed class Route {
     data class More(val key: String) : Route()
     data object Avatars : Route()
     data class Comments(val id: Int) : Route()
+    data object Downloads : Route()
 }
 
 object Nav {
@@ -100,6 +104,7 @@ class MainActivity : ComponentActivity() {
                         is Route.More -> MoreScreen(r.key)
                         Route.Avatars -> AvatarsScreen()
                         is Route.Comments -> androidx.compose.runtime.key(r.id) { CommentsScreen(r.id) }
+                        Route.Downloads -> DownloadsScreen()
                     }
                     if (Splash.done) UpdatePrompt()
                     if (!Splash.done) SplashScreen()

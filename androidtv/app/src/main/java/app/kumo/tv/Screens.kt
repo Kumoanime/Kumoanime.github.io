@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.ui.draw.clip
 import android.view.KeyEvent as NativeKey
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -757,12 +758,13 @@ fun WatchingScreen() {
     val list = remember(v) { Store.watchingItems() }
     val state = rememberLazyGridState()
     LaunchedEffect(list.size) { AniList.loadRatings(list.mapNotNull { routeId(it.optString("route")) }) }
-    if (list.isEmpty()) { Centered("Shows you add to Watching appear here."); return }
+    if (list.isEmpty() && !Device.touch) { Centered("Shows you add to Watching appear here."); return }
     LazyVerticalGrid(GridCells.Adaptive(PosterW + 14.dp), state = state, contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "calendar", span = { GridItemSpan(maxLineSpan) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 KButton("Airing calendar", Modifier.focusProperties { left = HomeData.dockFocus[HomeData.tab] }, focusKey = "watch:calendar") { Nav.push(Route.Calendar) }
                 KButton("Your stats", focusKey = "watch:stats") { Nav.push(Route.Stats) }
+                if (Device.touch || Downloads.items.isNotEmpty()) KButton("Downloads", focusKey = "watch:downloads") { Nav.push(Route.Downloads) }
             }
         }
         itemsIndexed(list, key = { _, o -> o.optString("route") }) { i, o ->
@@ -1034,6 +1036,7 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                     m.trailer?.let { trailer -> KButton("▶ Trailer", focusKey = "show:trailer") { openTrailer(context, trailer) } }
                     KButton("Related", focusKey = "show:related") { Nav.push(Route.Related(m.id)) }
                     KButton("Comments", focusKey = "show:comments") { Nav.push(Route.Comments(m.id)) }
+                    if (Device.touch && count > 0) KButton("Download", focusKey = "show:download") { downloadMenu(context, m, count, next) }
                 }
                 if (seasons.size > 1) {
                     // Every season of the show in one place. Switching replaces this page, so Back still leaves the show.
@@ -1071,6 +1074,7 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                                         KText(listOfNotNull(if (n in filler) "Filler" else null, info?.minutes?.let { "$it min" }, info?.aired).joinToString("  ·  "), 11, if (n in filler) Orange else Muted, lines = 1)
                                         info?.overview?.let { KText(it, 12, Color(0xFFD5D5DB), lines = 2, modifier = Modifier.padding(top = 2.dp)) }
                                     }
+                                    if (Device.touch) EpisodeDownload(m, n)
                                 }
                             }
                         }
@@ -1096,6 +1100,55 @@ private fun openTrailer(context: android.content.Context, id: String) {
 }
 
 object LastFailure { var message by mutableStateOf<String?>(null) }
+
+/** Download choices for a show, on the tablet. */
+private fun downloadMenu(context: android.content.Context, m: Media, count: Int, next: Int) {
+    val quality = when (Downloads.maxHeight) { 0 -> "best quality"; else -> "up to ${Downloads.maxHeight}p" }
+    if (m.isMovie) { Downloads.add(context, m, 1); Toast.makeText(context, "Downloading (${quality})", Toast.LENGTH_SHORT).show(); return }
+    val choices = buildList {
+        add("Episode $next" to listOf(next))
+        if (next + 2 <= count) add("Next 3 episodes ($next–${next + 2})" to (next..next + 2).toList())
+        if (next + 4 <= count) add("Next 5 episodes ($next–${next + 4})" to (next..next + 4).toList())
+        if (next < count) add("The rest of the season ($next–$count)" to (next..count).toList())
+        add("The whole season (1–$count)" to (1..count).toList())
+    }
+    pick(context, "Download · $quality", choices.map { it.first } + "Open Downloads") { i ->
+        if (i == choices.size) { Nav.push(Route.Downloads); return@pick }
+        choices[i].second.forEach { Downloads.add(context, m, it) }
+        Toast.makeText(context, "Added to Downloads", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** The download state of one episode, and a tap to download or remove it. */
+@Composable
+private fun EpisodeDownload(m: Media, ep: Int) {
+    val context = LocalContext.current
+    Downloads.version
+    val key = Downloads.keyFor(m, ep)
+    val item = Downloads.item(key)
+    val waiting = Downloads.pending.firstOrNull { it.key == key }
+    // Progress isn't announced, so read it while something is downloading.
+    LaunchedEffect(item?.done, item != null) { while (item != null && !item.done && !item.failed) { delay(1500); Downloads.refresh() } }
+    val label = when {
+        item?.done == true -> "✓ Saved"
+        item?.failed == true -> "Failed"
+        item != null -> "${item.percent.toInt()}%"
+        waiting?.failed == true -> "Failed"
+        waiting != null -> "…"
+        else -> "⬇"
+    }
+    KText(label, 14, if (item?.done == true) Orange else Color.White, bold = true, lines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Raise).clickable {
+            when {
+                item == null && waiting == null -> { Downloads.add(context, m, ep); Toast.makeText(context, "Downloading episode $ep", Toast.LENGTH_SHORT).show() }
+                waiting?.failed == true -> { Downloads.cancelPending(waiting); Downloads.add(context, m, ep) }
+                else -> pick(context, "Episode $ep", listOf(if (item?.done == true) "Delete download" else "Cancel download", "Open Downloads")) { c ->
+                    if (c == 1) Nav.push(Route.Downloads)
+                    else { waiting?.let(Downloads::cancelPending); if (item != null) Downloads.remove(item.key) }
+                }
+            }
+        }.padding(horizontal = 14.dp, vertical = 8.dp))
+}
 
 /** Sources for one episode, kept out of sight. */
 private class EpisodeSources {
@@ -1152,6 +1205,13 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
 /** Finds the episode's links and plays the highest quality one; the player falls back down the list. */
 @Composable
 fun WatchScreen(r: Route.Watch) {
+    // A downloaded episode plays straight from the device, with no lookup.
+    val saved = remember(r) { Downloads.session(r.id, r.ep) }
+    if (saved != null) {
+        LaunchedEffect(r) { Nav.replace(Route.Player(saved)) }
+        PlayerLoading(saved.media.title, if (saved.media.isMovie) "Movie" else "Episode ${r.ep}", "Opening your download…")
+        return
+    }
     val sources = rememberSources(r.id, r.ep)
     LaunchedEffect(sources) {
         LastFailure.message = null

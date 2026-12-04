@@ -178,6 +178,8 @@ fun PlayerScreen(session: PlaySession) {
     val focus = remember { FocusRequester() }
 
     var index by remember { mutableIntStateOf(0) }
+    // A downloaded episode plays from the device; if that fails it streams instead.
+    var offline by remember { mutableStateOf(Downloads.isDone(key)) }
     var tracksTick by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
     var ended by remember { mutableStateOf(false) }
@@ -192,6 +194,7 @@ fun PlayerScreen(session: PlaySession) {
     var countdown by remember { mutableIntStateOf(-1) }
     var nextCancelled by remember { mutableStateOf(false) }
     var recapDone by remember { mutableStateOf(false) }
+    var jumped by remember { mutableStateOf(false) }
     var episodeInfo by remember { mutableStateOf<Map<Int, EpisodeInfo>>(emptyMap()) }
     val info = episodeInfo[session.ep]
     // Auto Next's target. Moves past filler when that's turned on.
@@ -218,7 +221,15 @@ fun PlayerScreen(session: PlaySession) {
         if (Nav.stack.last() is Route.Watch) Nav.replace(next) else Nav.push(next)
     }
     val nextSource: (String) -> Unit = { why ->
-        if (index + 1 < session.candidates.size) {
+        if (offline) {
+            offline = false
+            ready = false
+            if (session.candidates.isEmpty()) {
+                LastFailure.message = "The downloaded copy didn't play. Delete it in Downloads and save it again."
+                Nav.pop()
+                if (Nav.stack.last() is Route.Watch) Nav.pop()
+            }
+        } else if (index + 1 < session.candidates.size) {
             ready = false
             index += 1
         } else {
@@ -238,7 +249,7 @@ fun PlayerScreen(session: PlaySession) {
                     val d = player.duration
                     val row = session.candidates.getOrNull(index)
                     // Debrid add-ons answer a blocked file with a short error clip.
-                    if (row != null && StreamLogic.isDebrid(row.stream) && d in 1..39_999) { currentNext("That file is blocked."); return }
+                    if (!offline && row != null && StreamLogic.isDebrid(row.stream) && d in 1..39_999) { currentNext("That file is blocked."); return }
                     ready = true
                 }
                 if (state == Player.STATE_ENDED) ended = true
@@ -284,8 +295,9 @@ fun PlayerScreen(session: PlaySession) {
 
     // Load the current source, resuming where this episode was left. A source
     // that isn't ready in 30 seconds is abandoned.
-    LaunchedEffect(index) {
-        val row = session.candidates.getOrNull(index) ?: return@LaunchedEffect
+    LaunchedEffect(index, offline) {
+        val row = session.candidates.getOrNull(index)
+        if (!offline && row == null) return@LaunchedEffect
         val prefLang = Store.audioLang(m.id) ?: if ((Store.kindFor(m.id) ?: Store.prefer) == Audio.DUB) "en" else "ja"
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage(prefLang).setPreferredTextLanguage(Store.subLang(m.id) ?: "en").setSelectUndeterminedTextLanguage(true)
@@ -294,8 +306,14 @@ fun PlayerScreen(session: PlaySession) {
         val t = saved?.optDouble("t", 0.0) ?: 0.0
         val d = saved?.optDouble("d", 0.0) ?: 0.0
         val startMs = if (t > 0 && d > 0 && t / d < 0.92) (t * 1000).toLong() else 0L
-        useHeaders(player, row.stream.headers)
-        play(player, itemFor(row.stream, key, session.subtitles), row.stream, startMs)
+        if (offline) {
+            // Missing: fall back to streaming (this effect runs again with offline off).
+            if (!Downloads.play(player, key, startMs)) { currentNext("The download is missing."); return@LaunchedEffect }
+        } else {
+            row ?: return@LaunchedEffect
+            useHeaders(player, row.stream.headers)
+            play(player, itemFor(row.stream, key, session.subtitles), row.stream, startMs)
+        }
         player.playWhenReady = true
         player.prepare()
         delay(30_000)
@@ -353,6 +371,11 @@ fun PlayerScreen(session: PlaySession) {
     val inEd = !edDone && SkipSources.inside(time, s?.ed)
     val inRecap = !recapDone && SkipSources.inside(time, s?.recap)
     val poke = { overlayUntil = System.currentTimeMillis() + 3500 }
+    // No intro times for this episode: while the controls show in the first 7 minutes,
+    // offer a plain 85 second jump (a typical opening).
+    val fallbackSkip = ready && !m.isMovie && countdown < 0 && s?.op == null && !jumped && time in 5.0..420.0 &&
+        (paused || System.currentTimeMillis() < overlayUntil)
+    val skip85 = { jumped = true; player.seekTo(player.currentPosition + 85_000); poke() }
     val togglePause = { player.playWhenReady = !player.playWhenReady; paused = !player.playWhenReady; poke() }
     val seekBy = { ms: Long -> player.seekTo((player.currentPosition + ms).coerceAtLeast(0)); poke() }
     // OK on the remote, or tapping the skip pill / up-next card.
@@ -400,7 +423,7 @@ fun PlayerScreen(session: PlaySession) {
                 NativeKey.KEYCODE_DPAD_RIGHT, NativeKey.KEYCODE_MEDIA_FAST_FORWARD -> {
                     player.seekTo(player.currentPosition + if (native.repeatCount > 4) 30_000 else 10_000); poke(); true
                 }
-                NativeKey.KEYCODE_DPAD_DOWN -> { poke(); true }
+                NativeKey.KEYCODE_DPAD_DOWN -> { if (fallbackSkip && native.repeatCount == 0) skip85() else poke(); true }
                 NativeKey.KEYCODE_DPAD_UP, NativeKey.KEYCODE_MENU -> {
                     if (native.repeatCount == 0) openPanel(lastTab)
                     true
@@ -449,13 +472,14 @@ fun PlayerScreen(session: PlaySession) {
             inRecap -> "Skip recap"
             inOp -> "Skip intro"
             inEd -> "Skip outro"
+            fallbackSkip -> if (touch) "Skip 85s" else "▼  Skip 85s"
             else -> null
         }
         val controls = ready && (paused || System.currentTimeMillis() < overlayUntil)
         if (ready && paused) Box(Modifier.fillMaxSize().background(Color(0x99000000)))
         if (!ready) {
             PlayerLoading(m.title, listOfNotNull(label, info?.title).joinToString("  ·  "),
-                if (index == 0) "Loading the stream…" else "Trying link ${index + 1} of ${session.candidates.size}…")
+                if (offline) "Opening your download…" else if (index == 0) "Loading the stream…" else "Trying link ${index + 1} of ${session.candidates.size}…")
         } else if (buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Color.White, strokeWidth = 3.dp)
         } else if (paused && !touch) {
@@ -523,7 +547,7 @@ fun PlayerScreen(session: PlaySession) {
             }
         }
         pill?.let {
-            KText(it, 15, Color.Black, bold = true, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = if (controls) 84.dp else 36.dp).clip(RoundedCornerShape(24.dp)).background(Color.White).then(if (touch) Modifier.clickable { ok() } else Modifier).padding(horizontal = 22.dp, vertical = 10.dp))
+            KText(it, 15, Color.Black, bold = true, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = if (controls) 84.dp else 36.dp).clip(RoundedCornerShape(24.dp)).background(Color.White).then(if (touch) Modifier.clickable { if (!inRecap && !inOp && !inEd && fallbackSkip) skip85() else ok() } else Modifier).padding(horizontal = 22.dp, vertical = 10.dp))
         }
         panel?.let { tab ->
             tracksTick // Redraws when the file's tracks change.
@@ -531,7 +555,7 @@ fun PlayerScreen(session: PlaySession) {
                 val q = StreamLogic.quality(row.stream)
                 val title = row.stream.label.substringAfter('\n', row.stream.label).ifBlank { row.stream.label }.lines().first()
                 PanelRow(title, row.addon.name, i == index, if (q >= 2160) "4K" else if (q > 0) "${q}p" else null) {
-                    if (i != index) { save(); ready = false; index = i }
+                    if (i != index || offline) { save(); ready = false; offline = false; index = i }
                     closePanel()
                 }
             }
