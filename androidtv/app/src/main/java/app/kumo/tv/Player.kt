@@ -186,7 +186,7 @@ fun PlayerScreen(session: PlaySession) {
             ready = false
             index += 1
         } else {
-            LastFailure.message = "$why No other source worked. Try again, or choose Sub, Dub or Other."
+            LastFailure.message = "$why No other stream worked. Try again, or pick one from Streams in the player menu."
             Nav.pop()
             if (Nav.stack.last() is Route.Watch) Nav.pop()
         }
@@ -347,7 +347,15 @@ fun PlayerScreen(session: PlaySession) {
                 }
                 NativeKey.KEYCODE_DPAD_DOWN -> { poke(); true }
                 NativeKey.KEYCODE_DPAD_UP, NativeKey.KEYCODE_MENU -> {
-                    if (native.repeatCount == 0) trackMenu(context, player, m.id)
+                    if (native.repeatCount == 0) trackMenu(context, player, m.id) {
+                        // Every link found for this episode; the one playing is ticked.
+                        val list = session.candidates
+                        pick(context, "Streams", list.mapIndexed { i, row ->
+                            val q = StreamLogic.quality(row.stream).let { if (it >= 2160) "4K" else if (it > 0) "${it}p" else "?" }
+                            val label = row.stream.label.substringAfter('\n', row.stream.label).ifBlank { row.stream.label }
+                            (if (i == index) "✓ " else "") + "$q · ${row.addon.name} · $label"
+                        }) { i -> if (i != index) { save(); ready = false; index = i } }
+                    }
                     true
                 }
                 else -> false
@@ -446,9 +454,10 @@ fun PlayerScreen(session: PlaySession) {
 
 /** Lists the audio and subtitle tracks of the playing file in a native dialog. */
 @OptIn(UnstableApi::class)
-private fun trackMenu(context: android.content.Context, player: ExoPlayer, show: Int) {
+private fun trackMenu(context: android.content.Context, player: ExoPlayer, show: Int, streams: () -> Unit) {
     class Choice(val label: String, val apply: () -> Unit)
     val choices = ArrayList<Choice>()
+    choices.add(Choice("Streams…") { streams() })
     for (group in player.currentTracks.groups) {
         val type = group.type
         if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue
@@ -474,5 +483,5 @@ private fun trackMenu(context: android.content.Context, player: ExoPlayer, show:
     val high = Store.subHighFor(show)
     choices.add(Choice("Subtitle size: ${SubSizes[size]}") { Store.setSubSize(show, (size + 1) % SubSizes.size) })
     choices.add(Choice(if (high) "Subtitle position: Higher" else "Subtitle position: Bottom") { Store.setSubHigh(show, !high) })
-    pick(context, "Audio & subtitles", choices.map { it.label }) { choices[it].apply() }
+    pick(context, "Streams, audio & subtitles", choices.map { it.label }) { choices[it].apply() }
 }

@@ -883,7 +883,6 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
     var media by remember { mutableStateOf<Media?>(null) }
     var failed by remember { mutableStateOf(false) }
     var marking by remember { mutableStateOf(false) }
-    var choosing by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(id) { runCatching { media = AniList.media(id) }.onFailure { failed = true } }
     val m = media ?: run { Centered(if (failed) "Couldn't load this show." else "Loading…"); return }
     val v = Store.version
@@ -905,10 +904,9 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
             withFrameNanos { }
             Nav.restore = if (m.isMovie) "show:play" else "ep:$target"
             if (choose) {
-                withFrameNanos { }; withFrameNanos { }
-                choosing = target
-                // Only once: coming back from the player shouldn't open it again.
+                // Only once: coming back from the player shouldn't start it again.
                 Nav.replace(Route.Show(id, target))
+                Nav.push(Route.Watch(id, target, true))
             }
         } else if (Nav.restore == null) Nav.restore = "show:play"
     }
@@ -922,7 +920,7 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (count > 0) KButton(if (m.isMovie) "Play" else "Play episode $next", focusKey = "show:play", solid = true) { LastFailure.message = null; choosing = next }
+                    if (count > 0) KButton(if (m.isMovie) "Play" else "Play episode $next", focusKey = "show:play", solid = true) { LastFailure.message = null; Nav.push(Route.Watch(m.id, next, true)) }
                     KButton(if (Store.inWatchlist(m.route)) "✓ Watching" else "+ Watching", focusKey = "show:list") { Store.toggleWatch(m.route, m.title, m.cover) }
                     if (!m.isMovie && count > 0) KButton(if (marking) "Done marking" else "Mark watched") { marking = !marking }
                     if (marking) {
@@ -955,7 +953,7 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                             val info = details[n]
                             Tile(Modifier.fillMaxWidth(), focusKey = "ep:$n", radius = 12.dp, grow = 1.01f, background = Surface, onClick = {
                                 if (marking) Store.markWatched(m.route, n, !seen, m.title, m.cover)
-                                else { LastFailure.message = null; choosing = n }
+                                else { LastFailure.message = null; Nav.push(Route.Watch(m.id, n, true)) }
                             }) {
                                 Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(128.dp, 72.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF26262C)), contentAlignment = Alignment.Center) {
@@ -973,12 +971,6 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                         }
                     }
                 }
-            }
-        }
-        choosing?.let { n ->
-            EpisodeDock(m, n) {
-                Nav.restore = if (m.isMovie) "show:play" else "ep:$n"
-                choosing = null
             }
         }
     }
@@ -1009,12 +1001,10 @@ private class EpisodeSources {
     var done by mutableStateOf(false)
     var failed by mutableStateOf(false)
 
-    /** Sources of this type, the best first and those naming this episode ahead of the rest. */
-    fun best(kind: Audio, ep: Int): List<StreamRow> {
-        val mine = rows.filter { it.audio == kind }
-        val named = Regex("(?:E|[ ._-])0*$ep(?:[ ._)\\[(-]|v\\d|$)", RegexOption.IGNORE_CASE)
-        return StreamLogic.autoCandidates(mine, kind).sortedByDescending { named.containsMatchIn("${it.stream.title ?: ""} ${it.stream.filename ?: ""} ${it.stream.description ?: ""}") }
-    }
+    var firstAt = 0L
+
+    /** Every link, highest quality first. */
+    fun ranked(): List<StreamRow> = StreamLogic.byQuality(rows)
 
     fun play(ep: Int, list: List<StreamRow>) {
         val m = media ?: return
@@ -1022,10 +1012,9 @@ private class EpisodeSources {
         Nav.push(Route.Player(PlaySession(m, ep, list, subtitles, i)))
     }
 
-    /** Waits for every add-on, or 4 seconds if a cached source of this type is already here. */
-    suspend fun ready(kind: Audio) {
-        val began = System.currentTimeMillis()
-        while (!done && !(rows.any { it.audio == kind } && System.currentTimeMillis() - began > 4000)) delay(200)
+    /** Waits for every extension, or 8 seconds after the first link arrives, so slow ones can't hold up playback. */
+    suspend fun settle() {
+        while (!done && !(firstAt > 0 && System.currentTimeMillis() - firstAt > 8000)) delay(200)
     }
 }
 
@@ -1042,6 +1031,7 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
             list.forEach { s ->
                 val audio = StreamLogic.audio(s)
                 android.util.Log.d("KumoPlay", "source ${System.currentTimeMillis() % 100000} $audio ${"${s.name} | ${s.title} | ${s.filename}".replace('\n', ' ').take(160)}")
+                if (sources.firstAt == 0L) sources.firstAt = System.currentTimeMillis()
                 sources.rows.add(StreamRow(addon, s, audio, sources.rows.size))
             }
         }
@@ -1052,141 +1042,28 @@ private fun rememberSources(id: Int, ep: Int): EpisodeSources {
     return sources
 }
 
-/** Pick a type, then a link of that type from the panel that opens beside it (or let Kumo pick the best). */
-@Composable
-private fun BoxScope.EpisodeDock(m: Media, ep: Int, onClose: () -> Unit) {
-    val sources = rememberSources(m.id, ep)
-    var chosen by remember { mutableStateOf<Audio?>(null) }
-    var open by remember { mutableStateOf<Audio?>(null) }
-    val kinds = listOf(Audio.SUB to "Sub", Audio.DUB to "Dub", Audio.OTHER to "Other")
-    val preferred = Store.kindFor(m.id) ?: Store.prefer
-    val first = remember { FocusRequester() }
-    val kindFocus = remember { kinds.associate { it.first to FocusRequester() } }
-    val linksFirst = remember { FocusRequester() }
-    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-    LaunchedEffect(open) { if (open != null) { withFrameNanos { }; runCatching { linksFirst.requestFocus() } } }
-    fun start(kind: Audio, list: List<StreamRow>) {
-        if (list.isEmpty()) return
-        Store.setKind(m.id, kind)
-        Nav.lastFocus = if (m.isMovie) "show:play" else "ep:$ep"
-        sources.play(ep, list)
-    }
-    LaunchedEffect(chosen) {
-        val kind = chosen ?: return@LaunchedEffect
-        sources.ready(kind)
-        val list = sources.best(kind, ep)
-        chosen = null
-        start(kind, list)
-    }
-    fun closeLinks() { val k = open ?: return; open = null; runCatching { kindFocus[k]?.requestFocus() } }
-    BackHandler { when { chosen != null -> chosen = null; open != null -> closeLinks(); else -> onClose() } }
-    Row(
-        Modifier.align(Alignment.Center).then(arrowsStayInside()),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top,
-    ) {
-        Column(
-            Modifier.width(320.dp).background(Color(0xF716161C), RoundedCornerShape(18.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            KText(if (m.isMovie) m.title else "Episode $ep", 16, bold = true, lines = 1, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
-            KText(
-                when {
-                    !Exts.anyEnabled() -> "Install an extension first, in Extensions."
-                    sources.failed -> "Couldn't load this episode."
-                    sources.done && sources.rows.isEmpty() -> "No sources found."
-                    else -> chosen?.let { c -> "Starting ${kinds.first { it.first == c }.second}…" } ?: "Choose how to watch"
-                },
-                12, Muted, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-            )
-            kinds.forEach { (kind, name) ->
-                val count = sources.rows.count { it.audio == kind && !StreamLogic.isStatus(it.stream) }
-                val req = kindFocus.getValue(kind)
-                Tile(
-                    Modifier.fillMaxWidth().focusRequester(req).then(if (kind == preferred) Modifier.focusRequester(first) else Modifier),
-                    focusKey = "dock:$name", radius = 12.dp, grow = 1f,
-                    outline = false, background = if (open == kind) Raise else Surface, focusedBackground = Color.White,
-                    onClick = { if (count > 0 || !sources.done) open = kind },
-                ) { f ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                        KText(name, 15, if (f) Color.Black else Color.White, bold = true, modifier = Modifier.weight(1f))
-                        KText(
-                            if (count > 0) "$count link${if (count == 1) "" else "s"}  ›" else if (sources.done) "None found" else "Looking…",
-                            12, if (f) Color.DarkGray else Muted,
-                        )
-                    }
-                }
-            }
-        }
-        open?.let { kind -> LinksPanel(sources, kind, kinds.first { it.first == kind }.second, ep, linksFirst, onBack = { closeLinks() }, onAuto = { chosen = kind }, onPick = { start(kind, it) }) }
-    }
-}
-
-/** Every link of one type, best first. Picking one plays it, with the next-best links as fallbacks. */
-@Composable
-private fun LinksPanel(
-    sources: EpisodeSources, kind: Audio, name: String, ep: Int, first: FocusRequester,
-    onBack: () -> Unit, onAuto: () -> Unit, onPick: (List<StreamRow>) -> Unit,
-) {
-    val links = StreamLogic.order(sources.rows.filter { it.audio == kind && !StreamLogic.isStatus(it.stream) }, kind)
-    Column(
-        Modifier.width(560.dp).heightIn(max = 470.dp).background(Color(0xF716161C), RoundedCornerShape(18.dp)).padding(12.dp)
-            .onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && e.pressedKey == Key.DirectionLeft) { onBack(); true } else false
-            },
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        KText("$name links", 16, bold = true, lines = 1, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
-        KText(
-            if (sources.done) "${links.size} found · ⚡ = ready to play instantly" else "${links.size} so far · still looking…",
-            12, Muted, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-        )
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item(key = "auto") {
-                Tile(
-                    Modifier.fillMaxWidth().focusRequester(first), focusKey = "links:auto", radius = 12.dp, grow = 1f,
-                    outline = false, background = Surface, focusedBackground = Color.White, onClick = onAuto,
-                ) { f ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        KText("Best link", 15, if (f) Color.Black else Orange, bold = true, lines = 1)
-                        KText("Kumo picks, and tries the next one if it fails", 12, if (f) Color.DarkGray else Muted, lines = 1)
-                    }
-                }
-            }
-            items(links, key = { it.index }) { row ->
-                val s = row.stream
-                val cached = StreamLogic.isCached(s)
-                Tile(
-                    Modifier.fillMaxWidth(), focusKey = "links:${row.index}", radius = 12.dp, grow = 1f,
-                    outline = false, background = Surface, focusedBackground = Color.White,
-                    onClick = { onPick(listOf(row) + sources.best(kind, ep).filter { it != row }) },
-                ) { f ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            KText((if (cached) "⚡ " else "") + s.label, 14, if (f) Color.Black else Color.White, bold = true, lines = 1, modifier = Modifier.weight(1f))
-                            KText(row.addon.name, 11, if (f) Color.DarkGray else Muted, lines = 1, modifier = Modifier.padding(start = 10.dp))
-                        }
-                        if (s.detail.isNotBlank()) KText(s.detail, 12, if (f) Color.DarkGray else Muted, lines = 2)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Loads the next episode for Auto Next, using the type chosen last. */
+/** Finds the episode's links and plays the highest quality one; the player falls back down the list. */
 @Composable
 fun WatchScreen(r: Route.Watch) {
     val sources = rememberSources(r.id, r.ep)
-    val kind = Store.kindFor(r.id) ?: Store.prefer
     LaunchedEffect(sources) {
         LastFailure.message = null
-        sources.ready(kind)
-        val list = sources.best(kind, r.ep).ifEmpty { Audio.entries.flatMap { sources.best(it, r.ep) } }
+        sources.settle()
+        val list = sources.ranked()
         if (list.isNotEmpty()) sources.play(r.ep, list)
     }
     val m = sources.media
+    val found = sources.rows.size
     Box(Modifier.fillMaxSize()) {
         m?.let { Backdrop(it) }
-        Centered(if (sources.done && sources.rows.isEmpty()) "No sources found for episode ${r.ep}." else "Loading episode ${r.ep}…")
+        Centered(
+            when {
+                !Exts.anyEnabled() -> "Install an extension first, in Extensions."
+                sources.failed -> "Couldn't load episode ${r.ep}."
+                sources.done && found == 0 -> "No links found for episode ${r.ep}."
+                found > 0 -> "Starting episode ${r.ep}…  ($found link${if (found == 1) "" else "s"} found)"
+                else -> "Finding links for episode ${r.ep}…"
+            }
+        )
     }
 }

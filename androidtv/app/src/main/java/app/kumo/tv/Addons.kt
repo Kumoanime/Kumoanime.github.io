@@ -123,6 +123,17 @@ object StreamLogic {
         return n.contains("⬇") || n.contains("↓") || has("\\[(RD|AD|PM) download\\]|uncached|not cached", n)
     }
 
+    /** The picture height a link names (1080 for "1080p", 2160 for 4K), or 0 when it doesn't say. */
+    fun quality(s: Stream): Int {
+        val t = "${s.name ?: ""} ${s.title ?: ""} ${s.description ?: ""} ${s.filename ?: ""}"
+        if (has("(?<![a-z0-9])(4k|uhd|2160p?)(?![a-z0-9])", t)) return 2160
+        return Regex("(?<![0-9])(\\d{3,4})[pP](?![a-z0-9])").findAll(t).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it in 144..2160 }.maxOrNull() ?: 0
+    }
+
+    /** Highest quality first; links of the same quality keep the order they arrived in. */
+    fun byQuality(rows: List<StreamRow>): List<StreamRow> =
+        rows.filterNot { isStatus(it.stream) }.sortedWith(compareByDescending<StreamRow> { quality(it.stream) }.thenBy { it.index })
+
     fun audio(s: Stream): Audio {
         s.audioHint?.let { return it }
         val t = "${s.name ?: ""} ${s.title ?: ""} ${s.description ?: ""} ${s.filename ?: ""}"
