@@ -13,6 +13,16 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import kotlinx.coroutines.launch
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,10 +60,14 @@ object Updater {
     private const val BASE = "https://github.com/Kumoanime/Kumoanime.github.io/releases/download/tv"
     private const val ACTION = "app.kumo.tv.INSTALL_STATUS"
 
-    class Ready(val name: String, val file: File)
+    class Ready(val name: String, val file: File, val notes: String)
 
     var ready by mutableStateOf<Ready?>(null)
     var later by mutableStateOf(false)
+    /** Null until Update is pressed, then 0..1 while the file is handed to Android, then 1 while it installs. */
+    var progress by mutableStateOf<Float?>(null)
+    var stage by mutableStateOf("")
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
 
     private fun current(context: Context): Long {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -89,7 +103,7 @@ object Updater {
             if (digest(part) != sha) { part.delete(); Log.d("KumoUpdate", "download didn't match"); return@withContext }
             part.renameTo(file)
         }
-        withContext(Dispatchers.Main) { ready = Ready(name, file) }
+        withContext(Dispatchers.Main) { ready = Ready(name, file, v.optString("notes")) }
     }
 
     private fun digest(f: File): String {
@@ -100,6 +114,7 @@ object Updater {
 
     fun install(context: Context) {
         val r = ready ?: return
+        if (progress != null) return
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             Toast.makeText(context, "Allow Kumo to install updates, then go back and press Update again.", Toast.LENGTH_LONG).show()
             runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -110,49 +125,98 @@ object Updater {
             override fun onReceive(c: Context, i: Intent) {
                 when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                        stage = "Confirm the update to finish"
                         @Suppress("DEPRECATION") val confirm = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                         confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { runCatching { c.startActivity(it) } }
                     }
-                    PackageInstaller.STATUS_SUCCESS -> Unit
-                    else -> Toast.makeText(c, "Update didn't install: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled"}", Toast.LENGTH_LONG).show()
+                    PackageInstaller.STATUS_SUCCESS -> stage = "Done"
+                    else -> {
+                        progress = null; stage = ""
+                        Toast.makeText(c, "Update didn't install: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled"}", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, IntentFilter(ACTION), Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("UnspecifiedRegisterReceiverFlag") app.registerReceiver(receiver, IntentFilter(ACTION))
-        runCatching {
-            val installer = app.packageManager.packageInstaller
-            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply { setAppPackageName(app.packageName) }
-            val id = installer.createSession(params)
-            installer.openSession(id).use { session ->
-                session.openWrite("kumo.apk", 0, r.file.length()).use { out -> r.file.inputStream().use { it.copyTo(out) }; session.fsync(out) }
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                val pi = PendingIntent.getBroadcast(app, id, Intent(ACTION).setPackage(app.packageName), flags)
-                session.commit(pi.intentSender)
+        progress = 0f; stage = "Preparing the update…"
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val installer = app.packageManager.packageInstaller
+                    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply { setAppPackageName(app.packageName) }
+                    val id = installer.createSession(params)
+                    installer.openSession(id).use { session ->
+                        val total = r.file.length().coerceAtLeast(1)
+                        session.openWrite("kumo.apk", 0, total).use { out ->
+                            r.file.inputStream().use { input ->
+                                val buf = ByteArray(256 * 1024); var done = 0L
+                                while (true) {
+                                    val n = input.read(buf); if (n < 0) break
+                                    out.write(buf, 0, n); done += n
+                                    val p = done.toFloat() / total
+                                    withContext(Dispatchers.Main) { progress = p * 0.9f }
+                                }
+                            }
+                            session.fsync(out)
+                        }
+                        withContext(Dispatchers.Main) { progress = 1f; stage = "Installing… Kumo will close for a moment" }
+                        // Long enough to see it finish before Android closes Kumo.
+                        delay(1200)
+                        val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                        val pi = PendingIntent.getBroadcast(app, id, Intent(ACTION).setPackage(app.packageName), flags)
+                        session.commit(pi.intentSender)
+                    }
+                }
+            }.onFailure {
+                progress = null; stage = ""
+                Toast.makeText(context, "Couldn't start the update: ${it.message}", Toast.LENGTH_LONG).show()
             }
-        }.onFailure { Toast.makeText(context, "Couldn't start the update: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
     }
 }
 
-/** "Update ready" card. Waits until nothing is playing. */
+/** "Update ready" card, then the install's progress. Waits until nothing is playing. */
 @Composable
 fun UpdatePrompt() {
     val r = Updater.ready ?: return
-    if (Updater.later || Nav.stack.last() is Route.Player || Nav.stack.last() is Route.Watch) return
+    val busy = Updater.progress != null
+    if (!busy && (Updater.later || Nav.stack.last() is Route.Player || Nav.stack.last() is Route.Watch)) return
     val context = LocalContext.current
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-    BackHandler { Updater.later = true }
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+    LaunchedEffect(busy) { if (!busy) { withFrameNanos { }; runCatching { first.requestFocus() } } }
+    BackHandler { if (!busy) Updater.later = true }
+    Box(Modifier.fillMaxSize().background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.width(420.dp).background(Color(0xFF16161C), RoundedCornerShape(20.dp)).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.width(460.dp).clip(RoundedCornerShape(28.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF26201A), Color(0xFF131317))))
+                .border(1.dp, Color(0x33FF8A1F), RoundedCornerShape(28.dp))
+                .padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            KText("Update ready", 20, bold = true)
-            KText("Kumo ${r.name} has downloaded. Press Update to install it; Kumo restarts afterwards.", 14, Muted)
-            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KButton("Update", focusKey = "update:now", solid = true, requester = first) { Updater.install(context) }
-                KButton("Later", focusKey = "update:later") { Updater.later = true }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Orange), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(28.dp), tint = Color.Black)
+                }
+                Column {
+                    KText(if (busy) "Updating Kumo" else "Update ready", 22, bold = true)
+                    KText("Version ${r.name}", 13, Orange, bold = true)
+                }
+            }
+            if (busy) {
+                val p = Updater.progress ?: 0f
+                KText(Updater.stage, 14, Color(0xFFD5D5DB), modifier = Modifier.padding(top = 6.dp))
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33FFFFFF))) {
+                    Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Orange))
+                }
+                KText("${(p * 100).toInt()}%", 12, Muted)
+            } else {
+                KText(r.notes.ifBlank { "A new version of Kumo has downloaded and is ready to install." }, 14, Color(0xFFD5D5DB), modifier = Modifier.padding(top = 4.dp))
+                KText("Kumo closes for a moment while it installs. Open it again afterwards.", 12, Muted)
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KButton("Update now", focusKey = "update:now", solid = true, requester = first) { Updater.install(context) }
+                    KButton("Later", focusKey = "update:later") { Updater.later = true }
+                }
             }
         }
     }

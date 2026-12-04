@@ -6,6 +6,13 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.height
@@ -215,6 +222,7 @@ fun PlayerScreen(session: PlaySession) {
             }
             override fun onPlayerError(error: PlaybackException) { currentNext("That source didn't play.") }
             override fun onTracksChanged(tracks: Tracks) {
+                tracksTick++
                 if (tracks.isEmpty) return
                 for (g in tracks.groups) for (i in 0 until g.length) {
                     val f = g.getTrackFormat(i)
@@ -331,17 +339,12 @@ fun PlayerScreen(session: PlaySession) {
         }
         Unit
     }
-    val openMenu = {
-        trackMenu(context, player, m.id) {
-            // Every link found for this episode; the one playing is ticked.
-            val list = session.candidates
-            pick(context, "Streams", list.mapIndexed { i, row ->
-                val q = StreamLogic.quality(row.stream).let { if (it >= 2160) "4K" else if (it > 0) "${it}p" else "?" }
-                val label = row.stream.label.substringAfter('\n', row.stream.label).ifBlank { row.stream.label }
-                (if (i == index) "✓ " else "") + "$q · ${row.addon.name} · $label"
-            }) { i -> if (i != index) { save(); ready = false; index = i } }
-        }
-    }
+    // The Streams / Audio / Subtitles panel. Null when closed.
+    var panel by remember { mutableStateOf<PlayerTab?>(null) }
+    var lastTab by remember { mutableStateOf(PlayerTab.STREAMS) }
+    var tracksTick by remember { mutableIntStateOf(0) }
+    val openPanel = { t: PlayerTab -> lastTab = t; panel = t }
+    val closePanel = { panel = null; runCatching { focus.requestFocus() }; Unit }
     val touch = Device.touch
 
     BackHandler {
@@ -350,10 +353,12 @@ fun PlayerScreen(session: PlaySession) {
             else -> leave()
         }
     }
+    // Registered later, so Back closes the panel first.
+    BackHandler(panel != null) { closePanel() }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable().onKeyEvent { e ->
-            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+            if (e.type != KeyEventType.KeyDown || panel != null) return@onKeyEvent false
             val native = e.nativeKeyEvent
             when (native.keyCode) {
                 NativeKey.KEYCODE_DPAD_CENTER, NativeKey.KEYCODE_ENTER -> {
@@ -371,7 +376,7 @@ fun PlayerScreen(session: PlaySession) {
                 }
                 NativeKey.KEYCODE_DPAD_DOWN -> { poke(); true }
                 NativeKey.KEYCODE_DPAD_UP, NativeKey.KEYCODE_MENU -> {
-                    if (native.repeatCount == 0) openMenu()
+                    if (native.repeatCount == 0) openPanel(lastTab)
                     true
                 }
                 else -> false
@@ -443,7 +448,9 @@ fun PlayerScreen(session: PlaySession) {
                         KText(m.title, 20, bold = true, lines = 1)
                         KText(listOfNotNull(label, info?.title).joinToString("  ·  "), 13, Color(0xFFD5D5DB), lines = 1)
                     }
-                    if (touch) KText("Streams, audio & subtitles", 14, Color.Black, bold = true, modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color.White).clickable { openMenu(); poke() }.padding(horizontal = 18.dp, vertical = 10.dp))
+                    if (touch) PlayerTab.entries.forEach { t ->
+                        KText(t.label, 14, Color.White, bold = true, modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x40FFFFFF)).clickable { openPanel(t); poke() }.padding(horizontal = 18.dp, vertical = 10.dp))
+                    }
                 }
             }
             if (touch) Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -470,7 +477,7 @@ fun PlayerScreen(session: PlaySession) {
                     }
                     KText(clock(duration), 13, Color(0xFFD5D5DB))
                 }
-                if (!touch) KText("▲  Audio and subtitles", 12, Muted, modifier = Modifier.padding(top = 9.dp))
+                if (!touch) KText("▲  Streams  ·  Audio  ·  Subtitles", 12, Muted, modifier = Modifier.padding(top = 9.dp))
             }
         }
         if (countdown >= 0) {
@@ -490,6 +497,35 @@ fun PlayerScreen(session: PlaySession) {
         }
         pill?.let {
             KText(it, 15, Color.Black, bold = true, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = if (controls) 84.dp else 36.dp).clip(RoundedCornerShape(24.dp)).background(Color.White).then(if (touch) Modifier.clickable { ok() } else Modifier).padding(horizontal = 22.dp, vertical = 10.dp))
+        }
+        panel?.let { tab ->
+            tracksTick // Redraws when the file's tracks change.
+            val streams = session.candidates.mapIndexed { i, row ->
+                val q = StreamLogic.quality(row.stream)
+                val title = row.stream.label.substringAfter('\n', row.stream.label).ifBlank { row.stream.label }.lines().first()
+                PanelRow(title, row.addon.name, i == index, if (q >= 2160) "4K" else if (q > 0) "${q}p" else null) {
+                    if (i != index) { save(); ready = false; index = i }
+                    closePanel()
+                }
+            }
+            val audio = trackRows(player, C.TRACK_TYPE_AUDIO, m.id)
+            val subsOff = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+            val subs = buildList {
+                add(PanelRow("Off", null, subsOff, null) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    Store.setSubOff(m.id); tracksTick++
+                })
+                trackRows(player, C.TRACK_TYPE_TEXT, m.id).forEach { add(if (subsOff) it.copy(selected = false) else it) }
+                val size = Store.subSizeFor(m.id)
+                val high = Store.subHighFor(m.id)
+                add(PanelRow("Size", SubSizes[size], false, null, setting = true) { Store.setSubSize(m.id, (size + 1) % SubSizes.size) })
+                add(PanelRow("Position", if (high) "Higher" else "Bottom", false, null, setting = true) { Store.setSubHigh(m.id, !high) })
+            }
+            PlayerPanel(tab, onTab = { lastTab = it; panel = it }, rows = when (tab) {
+                PlayerTab.STREAMS -> streams
+                PlayerTab.AUDIO -> audio.ifEmpty { listOf(PanelRow("Only one audio track", null, true, null) {}) }
+                PlayerTab.SUBS -> subs
+            }, onClose = closePanel, onChanged = { tracksTick++ })
         }
     }
 }
@@ -525,22 +561,29 @@ private fun SeekBar(pct: Float, onSeek: (Float) -> Unit) {
     }
 }
 
-/** Lists the audio and subtitle tracks of the playing file in a native dialog. */
+enum class PlayerTab(val label: String) { STREAMS("Streams"), AUDIO("Audio"), SUBS("Subtitles") }
+
+data class PanelRow(
+    val title: String, val detail: String?, val selected: Boolean, val badge: String?,
+    val setting: Boolean = false, val apply: () -> Unit,
+)
+
+/** The audio or subtitle tracks of the playing file. */
 @OptIn(UnstableApi::class)
-private fun trackMenu(context: android.content.Context, player: ExoPlayer, show: Int, streams: () -> Unit) {
-    class Choice(val label: String, val apply: () -> Unit)
-    val choices = ArrayList<Choice>()
-    choices.add(Choice("Streams…") { streams() })
+private fun trackRows(player: ExoPlayer, type: Int, show: Int): List<PanelRow> {
+    val out = ArrayList<PanelRow>()
     for (group in player.currentTracks.groups) {
-        val type = group.type
-        if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue
+        if (group.type != type) continue
         for (i in 0 until group.length) {
             if (!group.isTrackSupported(i)) continue
             val f = group.getTrackFormat(i)
-            val kind = if (type == C.TRACK_TYPE_AUDIO) "Audio" else "Subtitles"
-            val name = listOfNotNull(f.label, f.language).distinct().joinToString(" · ").ifEmpty { "Track ${i + 1}" }
-            val on = if (group.isTrackSelected(i)) "✓ " else ""
-            choices.add(Choice("$on$kind: $name") {
+            val lang = f.language?.takeIf { it != "und" }?.let { code ->
+                runCatching { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH) }.getOrNull()?.takeIf { it.isNotBlank() } ?: code
+            }
+            val title = f.label ?: lang ?: "Track ${out.size + 1}"
+            val channels = f.channelCount.takeIf { type == C.TRACK_TYPE_AUDIO && it > 0 }?.let { if (it >= 6) "5.1" else if (it == 2) "Stereo" else if (it == 1) "Mono" else "$it ch" }
+            val detail = listOfNotNull(lang?.takeIf { it != title }, channels).joinToString("  ·  ").ifEmpty { null }
+            out.add(PanelRow(title, detail, group.isTrackSelected(i), null) {
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(type, false)
                     .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
@@ -548,13 +591,72 @@ private fun trackMenu(context: android.content.Context, player: ExoPlayer, show:
             })
         }
     }
-    choices.add(Choice("Subtitles: off") {
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-        Store.setSubOff(show)
-    })
-    val size = Store.subSizeFor(show)
-    val high = Store.subHighFor(show)
-    choices.add(Choice("Subtitle size: ${SubSizes[size]}") { Store.setSubSize(show, (size + 1) % SubSizes.size) })
-    choices.add(Choice(if (high) "Subtitle position: Higher" else "Subtitle position: Bottom") { Store.setSubHigh(show, !high) })
-    pick(context, "Streams, audio & subtitles", choices.map { it.label }) { choices[it].apply() }
+    return out
+}
+
+/** A sheet on the right with Streams, Audio and Subtitles tabs. Left and Right on the tabs switch them. */
+@Composable
+private fun BoxScope.PlayerPanel(tab: PlayerTab, onTab: (PlayerTab) -> Unit, rows: List<PanelRow>, onClose: () -> Unit, onChanged: () -> Unit) {
+    val first = remember { FocusRequester() }
+    val tabFocus = remember { PlayerTab.entries.associateWith { FocusRequester() } }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
+    // Tapping beside the sheet closes it.
+    Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { onClose() } })
+    Column(
+        Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(440.dp)
+            .background(Color(0xF0111115), RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(horizontal = 18.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF1E1E24), RoundedCornerShape(22.dp)).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PlayerTab.entries.forEach { t ->
+                val on = t == tab
+                Tile(
+                    Modifier.weight(1f), requester = tabFocus.getValue(t), radius = 18.dp, grow = 1f, outline = false,
+                    background = if (on) Color(0xFF34343C) else Color.Transparent, focusedBackground = Color.White,
+                    onFocused = { if (!Device.touch) onTab(t) }, onClick = { onTab(t) },
+                ) { f ->
+                    KText(t.label, 14, if (f) Color.Black else if (on) Orange else Muted, bold = true, lines = 1,
+                        modifier = Modifier.align(Alignment.Center).padding(vertical = 10.dp))
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(rows) { i, row ->
+                if (row.setting && (i == 0 || !rows[i - 1].setting)) {
+                    KText("Appearance", 12, Muted, bold = true, modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
+                }
+                val isFirst = if (rows.any { it.selected }) row.selected && rows.indexOfFirst { it.selected } == i else i == 0
+                Tile(
+                    Modifier.fillMaxWidth().then(if (isFirst) Modifier.focusRequester(first) else Modifier)
+                        .focusProperties { if (i == 0) up = tabFocus.getValue(tab) },
+                    radius = 16.dp, grow = 1f, outline = false,
+                    background = if (row.selected) Color(0x1FFF8A1F) else Color.Transparent, focusedBackground = Color.White,
+                    onClick = { row.apply(); onChanged() },
+                ) { f ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!row.setting) Box(
+                            Modifier.size(20.dp).clip(CircleShape)
+                                .background(if (row.selected) Orange else Color.Transparent)
+                                .border(2.dp, if (row.selected) Orange else if (f) Color.Gray else Color(0xFF55555E), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { if (row.selected) Box(Modifier.size(8.dp).clip(CircleShape).background(Color.Black)) }
+                        Column(Modifier.weight(1f)) {
+                            KText(row.title, 15, if (f) Color.Black else Color.White, bold = row.selected || f, lines = 1)
+                            if (!row.setting) row.detail?.let { KText(it, 12, if (f) Color.DarkGray else Muted, lines = 1) }
+                        }
+                        if (row.setting) row.detail?.let { KText("$it  ›", 14, if (f) Color.Black else Orange, bold = true) }
+                        row.badge?.let {
+                            KText(it, 11, if (f) Color.White else Color.Black, bold = true,
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (f) Color.Black else Orange).padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
