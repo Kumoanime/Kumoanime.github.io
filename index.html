@@ -25,12 +25,18 @@ li{margin:0 0 10px}
 .row{display:flex;gap:26px;align-items:center;flex-wrap:wrap}
 .qr{background:#fff;border-radius:12px;padding:10px;line-height:0}
 .hide{display:none}
+.tvcode{text-align:center;padding:20px}
+.code.big{font-size:48px;letter-spacing:6px;margin-top:10px;padding:12px 26px}
 footer{margin-top:30px;color:var(--muted);font-size:14px}
 </style>
 </head>
 <body><main>
 <img class="logo" src="logo.png" alt="Kumo" width="743" height="280">
 <p class="lead">Anime on your TV, tablet and phone. Free, with your watching list synced between devices.</p>
+<div class="hero tvcode">
+  <div class="small">On a Fire TV, Google TV or Android TV, type this code into the <b>Downloader</b> app:</div>
+  <div class="code big">7881664</div>
+</div>
 
 <div class="hero" id="android">
   <h2>Install Kumo on this device</h2>
@@ -60,7 +66,7 @@ footer{margin-top:30px;color:var(--muted);font-size:14px}
     <li>Let Downloader install apps:
       <br><span class="small"><b>Fire TV:</b> Settings → My Fire TV → Developer options → Install unknown apps → Downloader: On. No Developer options? Go to Settings → My Fire TV → About and press OK on your device's name 7 times.</span>
       <br><span class="small"><b>Google TV / Android TV:</b> Settings → Apps → Security &amp; restrictions → Unknown sources → Downloader: On (on some TVs it’s under Settings → Privacy).</span></li>
-    <li>Open Downloader and type <span id="code-wrap" class="hide">the code <span class="code" id="code"></span> or </span><span class="url">kumoanime.github.io/apk</span>, then press <b>Go</b>.</li>
+    <li>Open Downloader and type the code <span class="code">7881664</span> then press <b>Go</b>. (Typing <span class="url">kumoanime.github.io/apk</span> works too.)</li>
     <li>Press <b>Install</b>, then <b>Open</b>. You can delete the downloaded file when Downloader offers to.</li>
   </ol>
 </section>
@@ -84,9 +90,7 @@ footer{margin-top:30px;color:var(--muted);font-size:14px}
 <footer>Kumo needs Android 6.0 or newer.</footer>
 </main>
 <script>
-// The Downloader code from the AFTVnews URL shortener. Empty until one is made.
-var CODE = "";
-if (CODE) { document.getElementById("code").textContent = CODE; document.getElementById("code-wrap").classList.remove("hide"); }
+// Downloader code 7881664 (AFTVnews shortener) points at the release APK.
 var ua = navigator.userAgent;
 var apple = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 var android = /Android|AFT|Silk|CrKey|GoogleTV|BRAVIA/i.test(ua);
