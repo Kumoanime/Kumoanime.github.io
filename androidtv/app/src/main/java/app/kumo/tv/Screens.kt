@@ -863,6 +863,26 @@ fun SettingsScreen() {
             KText("Devices", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
             KButton(Store.aniListName?.let { "AniList  ·  $it" } ?: "Link AniList", focusKey = "set:anilist") { Nav.push(Route.LinkAniList) }
         }
+        SupportKumo()
+    }
+}
+
+private const val KOFI = "https://ko-fi.com/kumo07"
+
+/** A tip jar. Nothing in Kumo is locked behind it. */
+@Composable
+private fun SupportKumo() {
+    val context = LocalContext.current
+    KText("Support Kumo", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (!Device.touch) QrImage(KOFI, 110.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            KText("Kumo is free and made by one person. If you enjoy it, you can leave a tip on Ko-fi. Nothing is locked behind it.", 13, Muted)
+            if (Device.touch) KButton("Support on Ko-fi", focusKey = "set:kofi", solid = true) {
+                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KOFI))) }
+                    .onFailure { Toast.makeText(context, "Open ko-fi.com/kumo07 in your browser", Toast.LENGTH_LONG).show() }
+            } else KText("Scan with your phone, or visit ko-fi.com/kumo07", 13, Color.White, bold = true)
+        }
     }
 }
 

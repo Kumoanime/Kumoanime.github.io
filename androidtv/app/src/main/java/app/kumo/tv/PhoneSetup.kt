@@ -200,6 +200,15 @@ private fun qrBitmap(text: String): Bitmap {
     return b
 }
 
+/** A plain QR code for a link. */
+@Composable
+fun QrImage(text: String, size: Dp) {
+    val qr = remember(text) { qrBitmap(text).asImageBitmap() }
+    Box(Modifier.size(size).background(Color.White)) {
+        Image(qr, "QR code", Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.None)
+    }
+}
+
 /** A QR code for one job. The phone page it links to runs only while this is on screen. */
 @Composable
 fun PhoneQr(mode: PairMode, size: Dp, hint: String) {
