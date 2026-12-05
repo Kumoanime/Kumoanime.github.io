@@ -227,11 +227,12 @@ fun TabsScreen() {
             delay(30 * 60_000L)
         }
     }
-    // The newest unwatched episode of each show in Watching.
+    // The newest unwatched episode of each show in Watching. It stays until the
+    // episode is watched (or is two weeks old); reading it only dims it.
     val fresh = remember(v, HomeData.aired, watchIds) {
         HomeData.aired.filter { it.media.id in watchIds && Store.percent(it.media.route, it.episode) <= 0.92f }.distinctBy { it.media.id }
-            .filter { !Store.newsCleared(it.media.id, it.episode) }
     }
+    val read = { a: AniList.Aired -> Store.newsPressed(a.media.id, a.episode) || Store.newsCleared(a.media.id, a.episode) }
     val bell = remember { FocusRequester() }
     val tip = remember { FocusRequester() }
     val firstNews = remember { FocusRequester() }
@@ -323,7 +324,7 @@ fun TabsScreen() {
             ) { f ->
                 Icon(Icons.Filled.Notifications, "New episodes", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Color.White)
             }
-            val unread = fresh.count { !Store.newsPressed(it.media.id, it.episode) }
+            val unread = fresh.count { !read(it) }
             if (unread > 0) Box(
                 Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(18.dp).clip(RoundedCornerShape(9.dp)).background(Orange),
                 contentAlignment = Alignment.Center,
@@ -388,11 +389,6 @@ fun TabsScreen() {
         if (news) TopPanel(firstNews, 330.dp) {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     KText("New episodes", 14, Muted, bold = true, modifier = Modifier.weight(1f))
-                    if (fresh.isNotEmpty()) KButton("Clear", focusKey = "news:clear") {
-                        val all = fresh.map { it.media.id to it.episode }
-                        closeNews()
-                        Store.clearNews(all)
-                    }
                 }
                 if (fresh.isEmpty()) Tile(Modifier.fillMaxWidth(), focusKey = "news:none", requester = firstNews, radius = 12.dp, grow = 1f, background = Surface, onClick = { closeNews() }) {
                     KText("You're all caught up", 13, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
@@ -409,7 +405,7 @@ fun TabsScreen() {
                             },
                         ) {
                             // Dimmed once pressed, so it reads as already opened.
-                            Row(Modifier.alpha(if (Store.newsPressed(a.media.id, a.episode)) 0.4f else 1f).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.alpha(if (read(a)) 0.4f else 1f).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 AsyncImage(a.media.cover, null, Modifier.size(40.dp, 56.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
                                 Column {
                                     KText(a.media.title, 13, bold = true, lines = 1)
@@ -418,6 +414,10 @@ fun TabsScreen() {
                             }
                         }
                     }
+                }
+                // Away from the bell, so a tap meant for the bell can't hit it.
+                if (fresh.any { !read(it) }) KButton("Mark all read", Modifier.padding(start = 4.dp, top = 4.dp), focusKey = "news:read") {
+                    Store.clearNews(fresh.map { it.media.id to it.episode })
                 }
         }
     }
