@@ -59,27 +59,33 @@ object Upscale {
         return passes
     }
 
+    /** Shows the picture unchanged: the last resort when the GPU is too slow for any network. */
+    val copy = listOf(Pass(listOf("MAIN"), "MAIN", "MAIN.w", "MAIN.h", "vec4 hook() { return MAIN_tex(MAIN_pos); }"))
+
+    class Tier(val level: Int, val restore: List<Pass>, val upscale: List<Pass>)
+
+    /**
+     * The level the GPU settled on for the current video, set from the GL thread. -1 until it has
+     * been measured. The player reads it to tell the person and to remember it.
+     */
+    @Volatile var settled = -1
+
     /** The video effects for a level (0 is none). Light uses the small networks, Strong the medium ones. */
     fun effects(context: Context, level: Int): List<Effect> {
         if (level <= 0) return emptyList()
         val app = context.applicationContext
         val m = app.resources.displayMetrics
-        val size = if (level >= 2) "M" else "S"
-        return listOf(
-            Anime4KEffect(
-                load(app, "Anime4K_Restore_CNN_$size.glsl"),
-                load(app, "Anime4K_Upscale_CNN_x2_$size.glsl"),
-                maxOf(m.widthPixels, m.heightPixels),
-                minOf(m.widthPixels, m.heightPixels),
-            ),
-        )
+        val small = Tier(1, load(app, "Anime4K_Restore_CNN_S.glsl"), load(app, "Anime4K_Upscale_CNN_x2_S.glsl"))
+        val medium = Tier(2, load(app, "Anime4K_Restore_CNN_M.glsl"), load(app, "Anime4K_Upscale_CNN_x2_M.glsl"))
+        val tiers = (if (level >= 2) listOf(medium, small) else listOf(small)) + Tier(0, copy, emptyList())
+        settled = -1
+        return listOf(Anime4KEffect(tiers, maxOf(m.widthPixels, m.heightPixels), minOf(m.widthPixels, m.heightPixels)))
     }
 }
 
 @UnstableApi
 class Anime4KEffect(
-    val restore: List<Upscale.Pass>,
-    val upscale: List<Upscale.Pass>,
+    val tiers: List<Upscale.Tier>,
     val screenW: Int,
     val screenH: Int,
 ) : GlEffect {
@@ -94,6 +100,12 @@ private class Anime4KProgram(private val fx: Anime4KEffect, hdr: Boolean) : Base
     private var steps = emptyList<Step>()
     private var inW = 0
     private var inH = 0
+    private var outW = 0
+    private var outH = 0
+    private var tier = 0
+    // Timing of the first frames on this tier, to step down when the GPU can't keep up.
+    private var frames = 0
+    private val times = ArrayList<Long>()
 
     init {
         // The networks keep negative values between passes, so they need float textures to draw into.
@@ -104,19 +116,38 @@ private class Anime4KProgram(private val fx: Anime4KEffect, hdr: Boolean) : Base
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
-        freeSteps()
         inW = inputWidth
         inH = inputHeight
+        outW = 0
+        outH = 0
+        build()
+        return Size(outW, outH)
+    }
+
+    /**
+     * Sets up the passes for the current tier. The output size is fixed by the first tier, so a
+     * lower tier draws its last pass at that size.
+     */
+    private fun build() {
+        freeSteps()
+        frames = 0
+        times.clear()
+        val t = fx.tiers[tier]
         // As in Anime4K's own setup: upscale only when the screen is over 1.2 times the video.
-        val scale = minOf(fx.screenW.toFloat() / inputWidth, fx.screenH.toFloat() / inputHeight)
-        val passes = fx.restore + if (scale > 1.2f) fx.upscale else emptyList()
+        val scale = minOf(fx.screenW.toFloat() / inW, fx.screenH.toFloat() / inH)
+        val passes = t.restore + if (scale > 1.2f) t.upscale else emptyList()
         val sizes = HashMap<String, Pair<Int, Int>>()
-        sizes["MAIN"] = inputWidth to inputHeight
+        sizes["MAIN"] = inW to inH
         steps = passes.mapIndexed { i, p ->
-            val w = eval(p.width, sizes)
-            val h = eval(p.height, sizes)
-            sizes[p.save] = w to h
+            var w = eval(p.width, sizes)
+            var h = eval(p.height, sizes)
             val last = i == passes.lastIndex
+            if (last) {
+                if (outW == 0) { outW = w; outH = h }
+                w = outW
+                h = outH
+            }
+            sizes[p.save] = w to h
             Step(p, programs.getOrPut(p to last) { GlProgram(VERTEX, fragment(p, last)) }, w, h)
         }
         for (s in steps.dropLast(1)) {
@@ -126,9 +157,27 @@ private class Anime4KProgram(private val fx: Anime4KEffect, hdr: Boolean) : Base
                 throw VideoFrameProcessingException("Upscaling: this GPU can't draw into float textures")
             }
         }
-        val out = steps.last()
-        android.util.Log.d("KumoUpscale", "${inputWidth}x$inputHeight -> ${out.w}x${out.h} in ${steps.size} passes")
-        return Size(out.w, out.h)
+        android.util.Log.d("KumoUpscale", "level ${t.level}: ${inW}x$inH -> ${outW}x$outH in ${steps.size} passes")
+    }
+
+    /**
+     * Times frames 2 to 4 of a tier (the first includes compiling). If the GPU needs more than
+     * BUDGET_MS a frame, it steps down a tier; the copy tier always stays.
+     */
+    private fun measure(startNs: Long) {
+        if (frames++ == 0 || times.size >= 3) return
+        GLES20.glFinish()
+        times += (System.nanoTime() - startNs) / 1_000_000
+        if (times.size < 3) return
+        val ms = times.sorted()[1]
+        val level = fx.tiers[tier].level
+        android.util.Log.d("KumoUpscale", "level $level takes ${ms}ms a frame")
+        if (ms > BUDGET_MS && tier < fx.tiers.lastIndex) {
+            tier++
+            build()
+        } else {
+            Upscale.settled = level
+        }
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
@@ -137,6 +186,7 @@ private class Anime4KProgram(private val fx: Anime4KEffect, hdr: Boolean) : Base
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, output, 0)
         val textures = HashMap<String, Triple<Int, Int, Int>>()
         textures["MAIN"] = Triple(inputTexId, inW, inH)
+        val start = System.nanoTime()
         try {
             for ((i, s) in steps.withIndex()) {
                 GlUtil.focusFramebufferUsingCurrentContext(if (i == steps.lastIndex) output[0] else s.fbo, s.w, s.h)
@@ -153,6 +203,7 @@ private class Anime4KProgram(private val fx: Anime4KEffect, hdr: Boolean) : Base
                 GlUtil.checkGlError()
                 textures[s.pass.save] = Triple(s.tex, s.w, s.h)
             }
+            measure(start)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e, presentationTimeUs)
         }
@@ -222,6 +273,8 @@ private class Anime4KProgram(private val fx: Anime4KEffect, hdr: Boolean) : Base
     }
 
     private companion object {
+        // A 30 fps video has 33 ms a frame, and decoding and showing it need some of that.
+        const val BUDGET_MS = 24L
         const val VERTEX = """#version 300 es
 in vec4 aFramePosition;
 out vec2 vTex;

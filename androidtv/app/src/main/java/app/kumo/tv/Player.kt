@@ -258,8 +258,19 @@ fun PlayerScreen(session: PlaySession) {
     var upscaleLevel by remember { mutableIntStateOf(Store.upscale) }
     LaunchedEffect(Unit) {
         var lastDropped = -1
+        var told = false
         while (upscaleLevel > 0) {
             delay(5_000)
+            // The upscaler times its first frames and steps down by itself if the GPU is too slow.
+            val settled = Upscale.settled
+            if (!told && settled >= 0) {
+                told = true
+                if (settled < upscaleLevel) {
+                    upscaleLevel = settled
+                    Store.upscale = settled
+                    Toast.makeText(context, if (settled > 0) "This device is too slow for Strong upscaling, so it's set to Light." else "This device's graphics chip is too slow for upscaling, so it's been turned off.", Toast.LENGTH_LONG).show()
+                }
+            }
             val counters = player.videoDecoderCounters ?: continue
             counters.ensureUpdated()
             val dropped = counters.droppedBufferCount
