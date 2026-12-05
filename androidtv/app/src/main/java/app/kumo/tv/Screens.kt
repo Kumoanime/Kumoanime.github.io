@@ -233,6 +233,7 @@ fun TabsScreen() {
             .filter { !Store.newsCleared(it.media.id, it.episode) }
     }
     val bell = remember { FocusRequester() }
+    val tip = remember { FocusRequester() }
     val firstNews = remember { FocusRequester() }
     var news by remember { mutableStateOf(false) }
     // Focus moves first, or closing the panel would leave it with nowhere to go.
@@ -316,7 +317,7 @@ fun TabsScreen() {
         }
         Box(Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 76.dp).size(42.dp)) {
             Tile(
-                Modifier.fillMaxSize().focusProperties { down = content; right = HomeData.accountFocus; left = dock[HomeData.tab] },
+                Modifier.fillMaxSize().focusProperties { down = content; right = HomeData.accountFocus; left = tip },
                 focusKey = "bell", requester = bell, radius = 21.dp, grow = 1.08f, outline = false,
                 background = Color(0x99202026), focusedBackground = Color.White, onClick = { if (news) closeNews() else { if (account) closeAccount(); news = true } },
             ) { f ->
@@ -327,6 +328,15 @@ fun TabsScreen() {
                 Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(18.dp).clip(RoundedCornerShape(9.dp)).background(Orange),
                 contentAlignment = Alignment.Center,
             ) { KText(unread.toString(), 10, Color.Black, bold = true) }
+        }
+        // Tip jar, beside the bell.
+        Tile(
+            Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 128.dp).size(42.dp)
+                .focusProperties { down = content; right = bell; left = dock[HomeData.tab] },
+            focusKey = "tip", requester = tip, radius = 21.dp, grow = 1.08f, outline = false,
+            background = Color(0x99202026), focusedBackground = Color.White, onClick = { if (news) closeNews(); if (account) closeAccount(); Nav.push(Route.Support) },
+        ) { f ->
+            Icon(TipIcon, "Support Kumo", Modifier.align(Alignment.Center).size(22.dp), tint = if (f) Color.Black else Orange)
         }
         // On a tablet, tapping anywhere outside an open panel closes it.
         if (Device.touch && (account || news)) Box(
@@ -756,7 +766,23 @@ fun SearchScreen() {
 @Composable
 fun WatchingScreen() {
     val v = Store.version
-    val list = remember(v) { Store.watchingItems() }
+    val context = LocalContext.current
+    val sort = Store.watchSort
+    // Newest unwatched episode that aired in the last two weeks, for each show.
+    val newEps = remember(v, HomeData.aired) {
+        HomeData.aired.filter { Store.percent(it.media.route, it.episode) <= 0.92f }
+            .groupBy { it.media.id }.mapValues { (_, l) -> l.maxBy { it.episode } }
+    }
+    val lastAired = remember(HomeData.aired) { HomeData.aired.groupBy { it.media.id }.mapValues { (_, l) -> l.maxOf { it.at } } }
+    val list = remember(v, sort, lastAired) {
+        val items = Store.watchingItems()
+        when (sort) {
+            1 -> items.sortedByDescending { o -> routeId(o.optString("route"))?.let { lastAired[it] } ?: 0L }
+            2 -> items.sortedByDescending { o -> Store.lastWatched(o.optString("route")) }
+            else -> items
+        }
+    }
+    val sorts = listOf("Recently added", "Recently updated", "Recently watched")
     val state = rememberLazyGridState()
     LaunchedEffect(list.size) { AniList.loadRatings(list.mapNotNull { routeId(it.optString("route")) }) }
     if (list.isEmpty() && !Device.touch) { Centered("Shows you add to Watching appear here."); return }
@@ -766,11 +792,13 @@ fun WatchingScreen() {
                 KButton("Airing calendar", Modifier.focusProperties { left = HomeData.dockFocus[HomeData.tab] }, focusKey = "watch:calendar") { Nav.push(Route.Calendar) }
                 KButton("Your stats", focusKey = "watch:stats") { Nav.push(Route.Stats) }
                 if (Device.touch || Downloads.items.isNotEmpty()) KButton("Downloads", focusKey = "watch:downloads") { Nav.push(Route.Downloads) }
+                KButton("Sort: " + sorts[sort.coerceIn(0, 2)], focusKey = "watch:sort") { pick(context, "Sort Watching by", sorts) { Store.watchSort = it } }
             }
         }
         itemsIndexed(list, key = { _, o -> o.optString("route") }) { i, o ->
             val id = routeId(o.optString("route")) ?: return@itemsIndexed
-            Poster(PosterItem("watching:$id", id, o.str("title") ?: "", o.str("poster"), ""), leftEdge(state, i + 1))
+            val fresh = newEps[id]
+            Poster(PosterItem("watching:$id", id, o.str("title") ?: "", o.str("poster"), if (fresh != null) "Episode ${fresh.episode} is out" else "", newEp = fresh?.episode), leftEdge(state, i + 1))
         }
     }
 }

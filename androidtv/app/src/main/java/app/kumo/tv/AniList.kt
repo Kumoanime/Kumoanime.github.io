@@ -238,17 +238,17 @@ object AniList {
         }
     }
 
-    class Aired(val media: Media, val episode: Int)
+    class Aired(val media: Media, val episode: Int, val at: Long = 0)
 
     /** Episodes of these shows that aired in the last two weeks, newest first. */
     suspend fun recentlyAired(ids: List<Int>): List<Aired> {
         if (ids.isEmpty()) return emptyList()
-        val q = "query(\$ids:[Int],\$from:Int,\$to:Int){Page(perPage:50){airingSchedules(mediaId_in:\$ids,airingAt_greater:\$from,airingAt_lesser:\$to,sort:TIME_DESC){episode media{$FIELDS}}}}"
+        val q = "query(\$ids:[Int],\$from:Int,\$to:Int){Page(perPage:50){airingSchedules(mediaId_in:\$ids,airingAt_greater:\$from,airingAt_lesser:\$to,sort:TIME_DESC){episode airingAt media{$FIELDS}}}}"
         val now = (System.currentTimeMillis() / 1000).toInt()
         val v = JSONObject().put("ids", JSONArray(ids)).put("from", now - 14 * 86400).put("to", now)
         return graph(q, v).optJSONObject("Page")?.optJSONArray("airingSchedules").objects().mapNotNull { row ->
             val m = row.optJSONObject("media") ?: return@mapNotNull null
-            Aired(Media.parse(m), row.int("episode") ?: return@mapNotNull null)
+            Aired(Media.parse(m), row.int("episode") ?: return@mapNotNull null, (row.int("airingAt") ?: 0) * 1000L)
         }
     }
 

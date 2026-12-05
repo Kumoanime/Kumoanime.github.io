@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.rememberCoroutineScope
@@ -177,7 +178,7 @@ fun KButton(label: String, modifier: Modifier = Modifier, focusKey: String? = nu
 
 data class Hero(val title: String, val image: String?, val meta: String, val text: String?)
 
-class PosterItem(val key: String, val id: Int, val title: String, val image: String?, val sub: String, val pct: Float? = null, val rating: String? = null, val ep: Int? = null, val hero: Hero? = null, val caption: Boolean = true, val onRemove: (() -> Unit)? = null, val titleOnPoster: Boolean = false)
+class PosterItem(val key: String, val id: Int, val title: String, val image: String?, val sub: String, val pct: Float? = null, val rating: String? = null, val ep: Int? = null, val hero: Hero? = null, val caption: Boolean = true, val onRemove: (() -> Unit)? = null, val titleOnPoster: Boolean = false, val newEp: Int? = null)
 
 val PosterW = 118.dp
 val PosterH = 170.dp
@@ -214,6 +215,16 @@ fun Poster(item: PosterItem, modifier: Modifier = Modifier) {
                 Modifier.align(Alignment.TopStart).padding(5.dp).size(19.dp).clip(RoundedCornerShape(10.dp)).background(Orange),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.Check, "In Watching", Modifier.size(13.dp), tint = Color.Black) }
+            // A new episode is out that hasn't been watched yet.
+            item.newEp?.let { ep ->
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(start = 5.dp, top = if (watching) 29.dp else 5.dp).clip(RoundedCornerShape(10.dp)).background(Orange).padding(horizontal = 5.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Notifications, "New episode", Modifier.size(11.dp), tint = Color.Black)
+                    KText("EP $ep", 10, Color.Black, bold = true)
+                }
+            }
             if (rating != null) Row(
                 Modifier.align(Alignment.TopEnd).padding(5.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),

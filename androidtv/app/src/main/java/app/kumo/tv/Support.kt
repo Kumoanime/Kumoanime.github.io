@@ -29,6 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -37,9 +41,28 @@ import androidx.compose.ui.viewinterop.AndroidView
  * Ko-fi's tip page inside Kumo, so a tip doesn't mean leaving the app. Links
  * that leave Ko-fi and its payment pages open in the browser instead.
  */
+/** A coffee cup with steam, for the tip button. */
+val TipIcon: ImageVector by lazy {
+    ImageVector.Builder("Tip", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(4f, 9f); lineTo(17f, 9f); lineTo(17f, 15f)
+            curveTo(17f, 18f, 15f, 20f, 12f, 20f); lineTo(9f, 20f)
+            curveTo(6f, 20f, 4f, 18f, 4f, 15f); close()
+        }
+        path(stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+            moveTo(17f, 10.5f); lineTo(18.5f, 10.5f)
+            curveTo(20.5f, 10.5f, 20.5f, 14.5f, 18.5f, 14.5f); lineTo(17f, 14.5f)
+        }
+        path(stroke = SolidColor(Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round) {
+            moveTo(8f, 3.5f); lineTo(8f, 6.5f); moveTo(12f, 3.5f); lineTo(12f, 6.5f)
+        }
+    }.build()
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun SupportScreen() {
+    if (!Device.touch) { TvSupport(); return }
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
     var web by remember { mutableStateOf<WebView?>(null) }
@@ -89,6 +112,21 @@ fun SupportScreen() {
                 modifier = Modifier.fillMaxSize(),
             )
             if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Color.White, strokeWidth = 3.dp)
+        }
+    }
+}
+
+/** On a TV the tip page goes to the phone: a big QR code. */
+@Composable
+private fun TvSupport() {
+    BackHandler { Nav.pop() }
+    Row(Modifier.fillMaxSize().background(Color.Black).padding(60.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        QrImage(KOFI, 300.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            KText("Support Kumo", 32, bold = true)
+            KText("Kumo is free and made by one person. If you enjoy it, you can leave a tip on Ko-fi. Nothing is locked behind it.", 17, Muted)
+            KText("Scan with your phone, or visit ko-fi.com/kumo07", 17, Orange, bold = true)
+            KButton("Back", focusKey = "kofi:tvback", solid = true, modifier = Modifier.padding(top = 10.dp)) { Nav.pop() }
         }
     }
 }
