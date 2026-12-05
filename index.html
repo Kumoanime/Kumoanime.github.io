@@ -4,6 +4,7 @@
 <title>Get Kumo</title>
 <meta name="description" content="Install Kumo on Fire TV, Google TV, Android TV, and Android phones and tablets.">
 <meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="/kumo.css">
 <style>
 :root{--o:#ff8a1f;--card:#141418;--line:#2a2a31;--muted:#a9a9b3}
 *{box-sizing:border-box}
@@ -30,7 +31,7 @@ li{margin:0 0 10px}
 footer{margin-top:30px;color:var(--muted);font-size:14px}
 </style>
 </head>
-<body><main>
+<body><div id="nav"></div><main>
 <img class="logo" src="logo.png" alt="Kumo" width="743" height="280">
 <p class="lead">Anime on your TV, tablet and phone. Free, with your watching list synced between devices.</p>
 <div class="hero tvcode">
@@ -82,14 +83,17 @@ footer{margin-top:30px;color:var(--muted);font-size:14px}
 <section>
   <h3>After installing</h3>
   <ol>
-    <li>Create an account from the account button (top right): scan its QR code with your phone, or tap <b>Create account</b> on a tablet. Your watching list and progress then follow you to every device.</li>
+    <li>Create an account <a href="/account/?new">here on the website</a>, or from the account button in Kumo (top right). Your watching list and progress then follow you to every device.</li>
+    <li>Add extensions so Kumo can find episodes: see the <a href="/extensions/">extensions guide</a>. Once you're logged in you can add them for all your devices from there.</li>
     <li>Kumo shows a card when an update is ready. Press <b>Update</b> and it installs itself.</li>
   </ol>
 </section>
 
 <footer>Kumo needs Android 6.0 or newer.</footer>
 </main>
+<script src="/kumo.js"></script>
 <script>
+document.getElementById("nav").append(navbar("/"));
 // Downloader code 7881664 (AFTVnews shortener) points at the release APK.
 // The Download button always shows: Android tablets often browse as a desktop
 // computer, so the browser's name can't be trusted. Extra notes only add to it.

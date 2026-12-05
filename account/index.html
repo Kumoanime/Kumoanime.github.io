@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kumo account</title>
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="/kumo.css">
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <h1>Your Kumo account</h1>
+  <p class="lead">One account for every device: your watching list, progress and extensions follow you.</p>
+
+  <div id="out">
+    <div class="tabs"><button id="t-login" class="on">Log in</button><button id="t-signup">Create account</button></div>
+    <form class="card" id="login">
+      <label>Email or username<input name="who" autocomplete="username" autocapitalize="none" autocorrect="off" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Log in</button>
+      <div class="msg hide"></div>
+    </form>
+    <form class="card hide" id="signup">
+      <label>Email<input name="email" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" required></label>
+      <label>Username (3–20 letters, numbers or _)<input name="username" autocomplete="nickname" autocapitalize="none" autocorrect="off" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" required></label>
+      <label>Password (at least 8 characters)<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label>Password again<input name="password2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button>Create account</button>
+      <div class="msg hide"></div>
+    </form>
+  </div>
+
+  <div id="in" class="hide">
+    <div class="card">
+      <h2 id="who"></h2>
+      <div class="small" id="email"></div>
+      <div class="row" style="flex-wrap:wrap;gap:10px">
+        <button id="go-ext">Manage extensions</button>
+        <button class="ghost" id="rename">Change username</button>
+        <button class="ghost" id="logout">Log out</button>
+      </div>
+      <div class="msg hide" id="in-msg"></div>
+    </div>
+    <div class="card">
+      <h3>On your TV, tablet or phone</h3>
+      <ol class="small">
+        <li>Open Kumo and press the account button (top right).</li>
+        <li>Scan its QR code with your phone and log in, or tap <b>Log in here</b> on a tablet. Your username works instead of your email.</li>
+      </ol>
+    </div>
+  </div>
+</main>
+<script src="/kumo.js"></script>
+<script>
+$("#nav").append(navbar("/account/"));
+function say(box, text, kind) { box.textContent = text; box.className = "msg " + (kind || ""); }
+function tab(signup) {
+  $("#login").classList.toggle("hide", signup); $("#signup").classList.toggle("hide", !signup);
+  $("#t-login").classList.toggle("on", !signup); $("#t-signup").classList.toggle("on", signup);
+}
+$("#t-login").onclick = () => tab(false);
+$("#t-signup").onclick = () => tab(true);
+if (location.search.includes("new")) tab(true);
+
+async function show() {
+  const s = Account.session();
+  $("#out").classList.toggle("hide", !!s);
+  $("#in").classList.toggle("hide", !s);
+  $("#nav").replaceChildren(navbar("/account/"));
+  if (!s) return;
+  $("#email").textContent = s.email || "";
+  $("#who").textContent = "Logged in";
+  const p = await Account.profile().catch(() => null);
+  $("#who").textContent = p ? "@" + p.username : "Logged in";
+  $("#rename").textContent = p ? "Change username" : "Choose a username";
+}
+
+$("#login").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, box = $(".msg", f), b = $("button", f);
+  b.disabled = true; say(box, "Logging in…");
+  try { await Account.login(f.who.value, f.password.value); f.reset(); box.classList.add("hide"); await show(); }
+  catch (err) { say(box, err.message, "bad"); }
+  b.disabled = false;
+};
+$("#signup").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, box = $(".msg", f), b = $("button", f);
+  if (f.password.value !== f.password2.value) return say(box, "The two passwords don't match.", "bad");
+  b.disabled = true; say(box, "Creating your account…");
+  try {
+    const ready = await Account.signup(f.email.value, f.username.value, f.password.value);
+    if (ready) { f.reset(); await show(); }
+    else say(box, "Almost done: we've emailed " + f.email.value.trim() + ". Open it and tap the link, and you'll be logged in here.", "good");
+  } catch (err) { say(box, err.message, "bad"); }
+  b.disabled = false;
+};
+$("#logout").onclick = () => { Account.logout(); show(); };
+$("#go-ext").onclick = () => { location.href = "/extensions/#manage"; };
+$("#rename").onclick = async () => {
+  const name = prompt("Your username (3–20 letters, numbers or _)");
+  if (!name) return;
+  try { const p = await Account.saveUsername(name); say($("#in-msg"), "You're @" + p.username + " now.", "good"); show(); }
+  catch (err) { say($("#in-msg"), err.message, "bad"); }
+};
+
+(async () => {
+  if (Account.fromLink()) { await Account.claimUsername(); say($("#in-msg"), "Your email is confirmed and you're logged in.", "good"); }
+  show();
+})();
+</script>
+</body></html>

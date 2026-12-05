@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kumo extensions</title>
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="/kumo.css">
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <h1>Extensions</h1>
+  <p class="lead">Kumo doesn't come with any shows. Extensions find the episodes, and you choose which ones to use.</p>
+
+  <div class="card">
+    <h2>How it works</h2>
+    <ol>
+      <li><b>Get a repo link.</b> Extensions come in <i>repos</i>: a link that lists a set of extensions. Kumo reads CloudStream and Aniyomi repos.</li>
+      <li><b>Add the repo</b>, here or in the app.</li>
+      <li><b>Install the extensions</b> you want from it.</li>
+    </ol>
+    <p class="small">Only add repos from people you trust: extensions run their own code inside Kumo.</p>
+  </div>
+
+  <div class="card">
+    <h2>Easiest: do it here</h2>
+    <p class="small" style="margin-top:0">Log in, add a repo link and press <b>Install</b>. Every device logged in to your account installs the same extensions the next time Kumo opens, or within 2 minutes if it's already open. Removing one here removes it everywhere.</p>
+  </div>
+
+  <div class="card">
+    <h2>Or in the app</h2>
+    <ol class="small">
+      <li>Open the <b>Extensions</b> tab (the spanner) and press <b>Add repo</b>.</li>
+      <li>On a tablet, paste the link. On a TV, scan the QR code and paste the link on your phone.</li>
+      <li>Open <b>Available</b> and press an extension to install it. Your other devices get it too.</li>
+      <li>Under <b>Installed</b>, the gear opens an extension's settings and the bin removes it.</li>
+    </ol>
+  </div>
+
+  <h1 id="manage">Your extensions</h1>
+  <div id="loggedout" class="card hide">
+    <p style="margin-top:0">Log in to add repos and extensions for all your devices.</p>
+    <a class="btn" href="/account/">Log in</a> <a class="btn" style="background:#26262d;color:#fff" href="/account/?new">Create account</a>
+  </div>
+
+  <div id="manager" class="hide">
+    <form class="card" id="add">
+      <h3>Add a repo</h3>
+      <label>Repo link<input name="link" placeholder="https://…" autocapitalize="none" autocorrect="off" required></label>
+      <button>Add repo</button>
+      <div class="msg hide"></div>
+    </form>
+
+    <div class="card">
+      <h3>Repos</h3>
+      <div class="list" id="repos"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+        <h3 style="margin:0">Extensions</h3>
+        <label class="small" style="margin:0"><input type="checkbox" id="adult" style="display:inline;width:auto;margin:0 6px 0 0">Show 18+</label>
+      </div>
+      <input id="search" placeholder="Search extensions…" style="margin:12px 0 14px">
+      <div class="list" id="exts"></div>
+    </div>
+  </div>
+</main>
+<script src="/kumo.js"></script>
+<script>
+$("#nav").append(navbar("/extensions/"));
+let progress = {};             // the account's synced settings
+const repoInfo = {};           // url -> {name, kind, exts:[], error}
+
+const now = () => Date.now();
+const on = (log, k) => !!(log && log[k] && log[k].on);
+
+// ---- reading repos the way the app does ----
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error("error " + r.status);
+  return r.json();
+}
+function csUrl(raw) {
+  let u = raw.trim().replace(/^(cloudstreamrepo:\/\/|https:\/\/cs\.repo\/\??)/i, "");
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  return u;
+}
+/** The URL the app would store for a pasted link, and what it holds. */
+async function resolve(raw) {
+  const cs = /^(cloudstreamrepo:\/\/|https:\/\/cs\.repo\/)/i.test(raw.trim());
+  const u = csUrl(raw);
+  if (!cs) {
+    const tries = /\.json(\?|$)/i.test(u) ? [u] : [u.replace(/\/+$/, "") + "/index.min.json", u];
+    for (const t of tries) {
+      try { const j = await getJson(t); if (Array.isArray(j) && j.length && j[0].pkg) return { url: t, data: j }; } catch {}
+    }
+  }
+  try { const j = await getJson(u); if (j && j.pluginLists) return { url: u, data: j }; } catch {}
+  return null;
+}
+async function readRepo(url) {
+  const info = { name: url, kind: "?", exts: [], error: null };
+  try {
+    const j = await getJson(url);
+    if (Array.isArray(j)) {
+      info.kind = "ani";
+      const m = url.match(/github(?:usercontent)?\.com\/([^/]+)\/([^/@]+)/) || url.match(/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^/@]+)/);
+      info.name = m ? m[1] + "/" + m[2] : new URL(url).host;
+      const base = url.slice(0, url.lastIndexOf("/"));
+      info.exts = j.filter(o => o.pkg && o.apk).map(o => ({
+        id: "ani:" + o.pkg, name: String(o.name || o.pkg).replace(/^(Aniyomi|Tachiyomi): /, ""), kind: "ani",
+        lang: o.lang || "", version: o.version || "", code: Number(o.code || 0), adult: Number(o.nsfw || 0) === 1, icon: base + "/icon/" + o.pkg + ".png" }));
+    } else if (j && j.pluginLists) {
+      info.kind = "cs";
+      info.name = j.name || "CloudStream repo";
+      const lists = await Promise.all(j.pluginLists.map(l => getJson(l).catch(() => [])));
+      info.exts = lists.flat().filter(o => o && o.url && (o.internalName || o.name)).map(o => ({
+        id: "cs:" + (o.internalName || o.name), name: o.name || o.internalName, kind: "cs", lang: o.language || "",
+        version: String(o.version || ""), code: Number(o.version || 0), adult: (o.tvTypes || []).includes("NSFW"),
+        icon: o.iconUrl ? String(o.iconUrl).replace("%size%", "128") : null }));
+    } else info.error = "This link isn't a CloudStream or Aniyomi repo.";
+  } catch { info.error = "The browser couldn't read this repo. Your devices still add it, and you can install its extensions in the app."; }
+  repoInfo[url] = info;
+  return info;
+}
+
+// ---- drawing ----
+function repoList() { return Object.keys(progress._repos || {}).filter(u => on(progress._repos, u)); }
+
+function drawRepos() {
+  const box = $("#repos");
+  const urls = repoList();
+  box.replaceChildren(...(urls.length ? urls.map(u => {
+    const i = repoInfo[u];
+    return el("div", { class: "item" },
+      el("div", { class: "grow" },
+        el("div", { class: "name" }, i ? i.name : "Reading…"),
+        el("div", { class: "small", style: "overflow-wrap:anywhere" }, u),
+        i && i.error ? el("div", { class: "small", style: "color:var(--bad)" }, i.error) : null),
+      el("button", { class: "mini danger", onclick: () => setRepo(u, false) }, "Remove"));
+  }) : [el("div", { class: "small" }, "No repos yet. Add one above.")]));
+}
+
+function drawExts() {
+  const q = $("#search").value.trim().toLowerCase();
+  const adult = $("#adult").checked;
+  const all = new Map();
+  for (const u of repoList()) for (const e of (repoInfo[u] ? repoInfo[u].exts : [])) {
+    const had = all.get(e.id);
+    if (!had || e.code > had.code) all.set(e.id, e);
+  }
+  // Installed ones the browser couldn't read still show, so they can be removed.
+  for (const id of Object.keys(progress._exts || {})) if (on(progress._exts, id) && !all.has(id))
+    all.set(id, { id, name: id.replace(/^(cs|ani):/, ""), kind: id.startsWith("cs:") ? "cs" : "ani", lang: "", version: "", adult: false, icon: null });
+  const list = [...all.values()]
+    .filter(e => adult || !e.adult)
+    .filter(e => !q || e.name.toLowerCase().includes(q) || e.lang.toLowerCase().includes(q))
+    .sort((a, b) => (on(progress._exts, b.id) - on(progress._exts, a.id)) || a.name.localeCompare(b.name));
+  $("#exts").replaceChildren(...(list.length ? list.map(e => {
+    const installed = on(progress._exts, e.id);
+    return el("div", { class: "item" },
+      e.icon ? el("img", { src: e.icon, alt: "", loading: "lazy", onerror: function () { this.style.visibility = "hidden"; } }) : el("img", { alt: "", style: "visibility:hidden" }),
+      el("div", { class: "grow" },
+        el("div", { class: "name" }, e.name),
+        el("div", {},
+          el("span", { class: "tag " + e.kind }, e.kind === "cs" ? "CloudStream" : "Aniyomi"),
+          e.lang ? el("span", { class: "tag" }, e.lang.toUpperCase()) : null,
+          e.version ? el("span", { class: "tag" }, "v" + e.version) : null,
+          e.adult ? el("span", { class: "tag adult" }, "18+") : null)),
+      el("button", { class: "mini" + (installed ? " ghost" : ""), onclick: (ev) => setExt(e.id, !installed, ev.target) }, installed ? "Remove" : "Install"));
+  }) : [el("div", { class: "small" }, repoList().length ? "No extensions match." : "Add a repo to see its extensions.")]));
+}
+
+// ---- saving to the account ----
+async function setRepo(url, value) {
+  const t = now();
+  await Account.change(p => { (p._repos = p._repos || {})[url] = { on: value, t }; progress = p; },
+    p => p._repos && p._repos[url] && p._repos[url].t >= t);
+  if (value && !repoInfo[url]) await readRepo(url);
+  drawRepos(); drawExts();
+}
+async function setExt(id, value, button) {
+  if (button) button.disabled = true;
+  const t = now();
+  try {
+    await Account.change(p => { (p._exts = p._exts || {})[id] = { on: value, t }; progress = p; },
+      p => p._exts && p._exts[id] && p._exts[id].t >= t);
+  } catch (err) { alert(err.message); }
+  drawExts();
+}
+
+$("#add").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, box = $(".msg", f), b = $("button", f);
+  const raw = f.link.value.trim();
+  if (!raw) return;
+  b.disabled = true; box.className = "msg"; box.textContent = "Reading the repo…";
+  try {
+    const found = await resolve(raw);
+    const url = found ? found.url : csUrl(raw);
+    if (on(progress._repos, url)) { box.textContent = "That repo is already added."; }
+    else {
+      await setRepo(url, true);
+      const i = repoInfo[url];
+      box.className = "msg " + (i && !i.error ? "good" : "");
+      box.textContent = i && !i.error ? "Added " + i.name + " with " + i.exts.length + " extensions. Press Install on the ones you want."
+        : "Added. The browser couldn't read it, so your devices will check it when Kumo opens.";
+      f.reset();
+    }
+  } catch (err) { box.className = "msg bad"; box.textContent = err.message; }
+  b.disabled = false;
+};
+$("#search").oninput = drawExts;
+$("#adult").onchange = drawExts;
+
+(async () => {
+  if (!Account.session()) { $("#loggedout").classList.remove("hide"); return; }
+  $("#manager").classList.remove("hide");
+  try { progress = (await Account.data()).progress; }
+  catch (err) { $("#repos").textContent = err.message; return; }
+  drawRepos(); drawExts();
+  await Promise.all(repoList().map(readRepo));
+  drawRepos(); drawExts();
+})();
+</script>
+</body></html>
