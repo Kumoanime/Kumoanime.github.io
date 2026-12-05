@@ -59,6 +59,10 @@ object Store {
     var subHigh: Boolean
         get() = sp.getBoolean("subHigh", false)
         set(v) { sp.edit().putBoolean("subHigh", v).apply(); version++ }
+    /** Anime4K upscaling: 0 off, 1 light, 2 strong. Stays on this device; GPUs differ. */
+    var upscale: Int
+        get() = sp.getInt("upscale", 0)
+        set(v) { sp.edit().putInt("upscale", v).apply(); version++ }
     var skipFiller: Boolean
         get() = sp.getBoolean("skipFiller", false)
         set(v) { sp.edit().putBoolean("skipFiller", v).apply(); version++ }

@@ -887,6 +887,18 @@ fun SettingsScreen() {
             KButton("Size: ${SubSizes[Store.subSize]}", focusKey = "set:subsize") { Store.subSize = (Store.subSize + 1) % SubSizes.size }
             KButton(if (Store.subHigh) "Position: Higher" else "Position: Bottom", focusKey = "set:subpos") { Store.subHigh = !Store.subHigh }
         }
+        KText("Picture", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            KButton("Upscale: ${Upscale.names[Store.upscale.coerceIn(0, 2)]}", focusKey = "set:upscale") { Store.upscale = (Store.upscale + 1) % Upscale.names.size }
+            KText(
+                when (Store.upscale) {
+                    0 -> "Anime4K sharpens line art and cleans up blur, and doubles low-resolution video."
+                    1 -> "Light: works on most TVs. Starts with the next video."
+                    else -> "Strong: sharper, but needs a faster device. Kumo steps down by itself if playback stutters."
+                },
+                13, Muted,
+            )
+        }
         if (AniListSync.CLIENT_ID != 0) {
             KText("Devices", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
             KButton(Store.aniListName?.let { "AniList  ·  $it" } ?: "Link AniList", focusKey = "set:anilist") { Nav.push(Route.LinkAniList) }

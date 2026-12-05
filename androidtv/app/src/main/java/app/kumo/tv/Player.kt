@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.KeyEvent as NativeKey
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.runtime.withFrameNanos
@@ -143,7 +144,13 @@ private fun buildPlayer(context: android.content.Context): ExoPlayer {
         .setMediaSourceFactory(sources)
         .setLoadControl(load)
         .setSeekForwardIncrementMs(10_000)
-        .build().also { httpFactories[it] = http; sourceFactories[it] = sources }
+        .build().also {
+            httpFactories[it] = http
+            sourceFactories[it] = sources
+            // Effects must be set before the first prepare, so changing the level applies to the next video.
+            val fx = runCatching { Upscale.effects(context, Store.upscale) }.getOrDefault(emptyList())
+            if (fx.isNotEmpty()) it.setVideoEffects(fx)
+        }
 }
 
 @OptIn(UnstableApi::class)
@@ -239,6 +246,34 @@ fun PlayerScreen(session: PlaySession) {
         }
     }
     val currentNext by androidx.compose.runtime.rememberUpdatedState(nextSource)
+    val restart = {
+        save()
+        Nav.pop()
+        val again = Route.Watch(m.id, session.ep, true)
+        if (Nav.stack.last() is Route.Watch) Nav.replace(again) else Nav.push(again)
+    }
+    val currentRestart by androidx.compose.runtime.rememberUpdatedState(restart)
+
+    // If the GPU can't keep up, step the upscaler down rather than let the picture stutter.
+    var upscaleLevel by remember { mutableIntStateOf(Store.upscale) }
+    LaunchedEffect(Unit) {
+        var lastDropped = -1
+        while (upscaleLevel > 0) {
+            delay(5_000)
+            val counters = player.videoDecoderCounters ?: continue
+            counters.ensureUpdated()
+            val dropped = counters.droppedBufferCount
+            val playing = player.isPlaying && ready
+            if (playing && lastDropped >= 0 && dropped - lastDropped >= 12) {
+                upscaleLevel -= 1
+                Store.upscale = upscaleLevel
+                runCatching { player.setVideoEffects(Upscale.effects(context, upscaleLevel)) }
+                Toast.makeText(context, if (upscaleLevel > 0) "Upscale lowered to ${Upscale.names[upscaleLevel]} to keep playback smooth." else "Upscale turned off to keep playback smooth.", Toast.LENGTH_LONG).show()
+                android.util.Log.d("KumoUpscale", "dropped ${dropped - lastDropped} frames in 5s; level now $upscaleLevel")
+            }
+            lastDropped = if (playing) dropped else -1
+        }
+    }
 
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(Unit) {
@@ -254,7 +289,17 @@ fun PlayerScreen(session: PlaySession) {
                 }
                 if (state == Player.STATE_ENDED) ended = true
             }
-            override fun onPlayerError(error: PlaybackException) { currentNext("That source didn't play.") }
+            override fun onPlayerError(error: PlaybackException) {
+                // The upscaler failed, not the source: turn it off and start this episode again.
+                if (Store.upscale > 0 && error.errorCode in listOf(PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED, PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED)) {
+                    android.util.Log.w("KumoUpscale", "upscaling failed", error)
+                    Store.upscale = 0
+                    Toast.makeText(context, "Upscaling doesn't work on this device, so it's been turned off.", Toast.LENGTH_LONG).show()
+                    currentRestart()
+                    return
+                }
+                currentNext("That source didn't play.")
+            }
             override fun onTracksChanged(tracks: Tracks) {
                 tracksTick++
                 if (tracks.isEmpty) return
