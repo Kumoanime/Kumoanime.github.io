@@ -8,6 +8,7 @@ a{color:var(--o)}
 .nav .links{display:flex;gap:6px;flex-wrap:wrap}
 .nav .links a{color:#fff;text-decoration:none;font-weight:700;font-size:16px;padding:8px 14px;border-radius:999px;background:#1a1a20}
 .nav .links a.on{background:#fff;color:#000}
+.nav .links a.support{background:#2a1a0d;color:var(--o)}
 h1{font-size:34px;margin:22px 0 6px}
 h2{font-size:24px;margin:0 0 8px}
 h3{font-size:20px;margin:0 0 10px}

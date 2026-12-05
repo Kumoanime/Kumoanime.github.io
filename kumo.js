@@ -160,7 +160,18 @@ const Account = {
 function navbar(active) {
   const s = Account.session();
   const links = [["/", "Get Kumo"], ["/extensions/", "Extensions"], ["/account/", s ? "Account" : "Log in"]];
-  return el("nav", { class: "nav" },
+  const nav = el("nav", { class: "nav" },
     active === "/" ? el("span") : el("a", { href: "/", class: "brand" }, el("img", { src: "/logo.png", alt: "Kumo", width: 743, height: 280 })),
-    el("div", { class: "links" }, links.map(([h, t]) => el("a", { href: h, class: h === active ? "on" : "" }, t))));
+    el("div", { class: "links" }, links.map(([h, t]) => el("a", { href: h, class: h === active ? "on" : "" }, t)),
+      el("a", { href: "https://ko-fi.com/kumo07", class: "support", target: "_blank", rel: "noopener" }, "♥ Support")));
+  // The same tip-jar line at the bottom of every page.
+  document.addEventListener("DOMContentLoaded", supportFooter);
+  if (document.readyState !== "loading") supportFooter();
+  return nav;
+}
+function supportFooter() {
+  const main = document.querySelector("main");
+  if (!main || document.getElementById("support")) return;
+  main.append(el("footer", { id: "support" }, "Kumo is free and made by one person. If you enjoy it, you can ",
+    el("a", { href: "https://ko-fi.com/kumo07", target: "_blank", rel: "noopener" }, "leave a tip on Ko-fi"), ". Nothing is locked behind it."));
 }
