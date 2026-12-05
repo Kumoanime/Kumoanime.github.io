@@ -31,6 +31,7 @@ class KumoApp : Application(), ImageLoaderFactory {
         Store.init(this)
         Device.init(this)
         RepoSync.init(this)
+        ExtSync.init(this)
         CloudStream.init(this)
         Aniyomi.init(this)
         Downloads.init(this)

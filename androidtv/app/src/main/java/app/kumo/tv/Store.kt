@@ -331,6 +331,7 @@ object Store {
     private const val REPOS_KEY = "_repos"
     private const val REMOVED_KEY = "_removed"
     private const val PROFILE_KEY = "_profile"
+    private const val EXTS_KEY = "_exts"
     private val anon get() = mapOf("apikey" to KEY)
 
     private fun keep(o: JSONObject) {
@@ -443,6 +444,8 @@ object Store {
             val cloud = row?.optJSONObject("progress")?.remove(ADDONS_KEY) as? JSONObject
             withContext(Dispatchers.Main) { mergeAddons(cloud) }
             RepoSync.merge(row?.optJSONObject("progress")?.remove(REPOS_KEY) as? JSONObject)
+            // After the repos, so a newly synced repo's extensions can be found.
+            ExtSync.merge(row?.optJSONObject("progress")?.remove(EXTS_KEY) as? JSONObject)
             (row?.optJSONObject("progress")?.remove(PROFILE_KEY) as? JSONObject)?.let { p ->
                 if (p.optLong("t") > sp.getLong("avatarAt", 0)) {
                     val url = p.str("avatar")
@@ -463,7 +466,7 @@ object Store {
     private suspend fun push(user: String, auth: Map<String, String>) {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
         val list = withContext(Dispatchers.Main) { JSONArray().also { a -> addons.forEach { a.put(it.toJson()) } } }
-        val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list)).put(REPOS_KEY, RepoSync.log()).put(REMOVED_KEY, removed)
+        val saved = JSONObject(progress.toString()).put(ADDONS_KEY, JSONObject().put("list", list)).put(REPOS_KEY, RepoSync.log()).put(EXTS_KEY, ExtSync.log()).put(REMOVED_KEY, removed)
             .put(PROFILE_KEY, JSONObject().put("avatar", avatar ?: JSONObject.NULL).put("t", sp.getLong("avatarAt", 0)))
         val row = JSONObject().put("user_id", user).put("watchlist", watchlist).put("progress", saved).put("updated_at", iso)
         val r = Net.post("$URL/rest/v1/user_data?on_conflict=user_id", JSONArray().put(row).toString(), auth + ("Prefer" to "resolution=merge-duplicates"))

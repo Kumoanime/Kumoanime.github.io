@@ -137,7 +137,10 @@ object Exts {
         }
     }
 
-    suspend fun install(e: ExtEntry) = when (val x = e.source) {
+    /** Installs and remembers it for the account, so other devices install it too. */
+    suspend fun install(e: ExtEntry) { installOnly(e); ExtSync.mark(e.id, true) }
+
+    suspend fun installOnly(e: ExtEntry) = when (val x = e.source) {
         is CloudStream.Ext -> CloudStream.install(x)
         is Aniyomi.Ext -> Aniyomi.install(x)
         else -> Unit
@@ -145,7 +148,9 @@ object Exts {
 
     fun failedAfterInstall(e: ExtEntry): String? = installed().firstOrNull { it.entry.id == e.id }?.failed
 
-    fun remove(i: ExtInstalled) = when (val x = i.source) {
+    fun remove(i: ExtInstalled) { ExtSync.mark(i.entry.id, false); removeOnly(i) }
+
+    fun removeOnly(i: ExtInstalled) = when (val x = i.source) {
         is CloudStream.Installed -> CloudStream.remove(x)
         is Aniyomi.Installed -> Aniyomi.remove(x)
         else -> Unit
@@ -463,6 +468,54 @@ object RepoSync {
             val here = Exts.repos().firstOrNull { it.url == u }
             if (on && here == null) runCatching { Exts.addRepo(u) }.onSuccess { changed = true }
             else if (!on && here != null) { Exts.removeRepo(here); changed = true }
+        }
+        if (changed) ExtUi.available = null
+    }
+}
+
+/**
+ * Which extensions the account has installed (cs:name or ani:package), newest
+ * change winning, so installing or removing one on any device or on the
+ * website does the same on the others.
+ */
+object ExtSync {
+    private lateinit var sp: android.content.SharedPreferences
+    /** Installs already tried this session, so one that fails here isn't retried every sync. */
+    private val tried = HashSet<String>()
+
+    fun init(context: Context) { sp = context.getSharedPreferences("kumo_extsync", Context.MODE_PRIVATE) }
+
+    fun log(): org.json.JSONObject = runCatching { org.json.JSONObject(sp.getString("log", "{}")!!) }.getOrDefault(org.json.JSONObject())
+
+    fun mark(id: String, on: Boolean) {
+        val l = log().put(id, org.json.JSONObject().put("on", on).put("t", System.currentTimeMillis()))
+        sp.edit().putString("log", l.toString()).apply()
+    }
+
+    suspend fun merge(remote: org.json.JSONObject?) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        val l = log()
+        // Installed before syncing existed: kept, but a removal elsewhere wins.
+        Exts.installed().forEach { if (!l.has(it.entry.id)) l.put(it.entry.id, org.json.JSONObject().put("on", true).put("t", 1L)) }
+        remote?.keys()?.forEach { id ->
+            val r = remote.optJSONObject(id) ?: return@forEach
+            if (r.optLong("t") > (l.optJSONObject(id)?.optLong("t") ?: 0L)) l.put(id, r)
+        }
+        sp.edit().putString("log", l.toString()).apply()
+        var changed = false
+        val here = Exts.installed().associateBy { it.entry.id }
+        val want = ArrayList<String>()
+        l.keys().forEach { id ->
+            val on = l.getJSONObject(id).optBoolean("on")
+            if (!on && here[id] != null) { Exts.removeOnly(here[id]!!); changed = true }
+            if (on && here[id] == null && id !in tried) want.add(id)
+        }
+        if (want.isNotEmpty()) {
+            val available = runCatching { Exts.available() }.getOrDefault(emptyList())
+            want.forEach { id ->
+                val e = available.firstOrNull { it.id == id } ?: return@forEach
+                tried.add(id)
+                runCatching { Exts.installOnly(e) }.onSuccess { changed = true }.onFailure { android.util.Log.w("KumoExtSync", "install $id: ${it.message}") }
+            }
         }
         if (changed) ExtUi.available = null
     }
