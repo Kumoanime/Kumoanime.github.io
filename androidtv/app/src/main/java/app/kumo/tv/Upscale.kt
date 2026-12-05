@@ -21,6 +21,9 @@ import androidx.media3.effect.GlShaderProgram
 object Upscale {
     val names = listOf("Off", "Light", "Strong")
 
+    /** Phones, tablets and Fire TV. Smart TVs' own chips are too slow (the TCL managed 2 fps). */
+    val available: Boolean get() = Device.touch || android.os.Build.MANUFACTURER.equals("Amazon", ignoreCase = true)
+
     class Pass(val binds: List<String>, val save: String, val width: String, val height: String, val body: String)
 
     private val cache = HashMap<String, List<Pass>>()
@@ -72,7 +75,7 @@ object Upscale {
 
     /** The video effects for a level (0 is none). Light uses the small networks, Strong the medium ones. */
     fun effects(context: Context, level: Int): List<Effect> {
-        if (level <= 0) return emptyList()
+        if (level <= 0 || !available) return emptyList()
         val app = context.applicationContext
         val m = app.resources.displayMetrics
         val small = Tier(1, load(app, "Anime4K_Restore_CNN_S.glsl"), load(app, "Anime4K_Upscale_CNN_x2_S.glsl"))

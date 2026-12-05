@@ -887,8 +887,8 @@ fun SettingsScreen() {
             KButton("Size: ${SubSizes[Store.subSize]}", focusKey = "set:subsize") { Store.subSize = (Store.subSize + 1) % SubSizes.size }
             KButton(if (Store.subHigh) "Position: Higher" else "Position: Bottom", focusKey = "set:subpos") { Store.subHigh = !Store.subHigh }
         }
-        KText("Picture", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (Upscale.available) KText("Picture", 15, Muted, bold = true, modifier = Modifier.padding(top = 18.dp))
+        if (Upscale.available) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             KButton("Upscale: ${Upscale.names[Store.upscale.coerceIn(0, 2)]}", focusKey = "set:upscale") { Store.upscale = (Store.upscale + 1) % Upscale.names.size }
             KText(
                 when (Store.upscale) {
