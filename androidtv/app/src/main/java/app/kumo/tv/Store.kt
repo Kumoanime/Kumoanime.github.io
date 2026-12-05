@@ -351,6 +351,47 @@ object Store {
         keep(JSONObject(r.body))
         sync()
         runCatching { Profiles.load() }
+        claimUsername()
+    }
+
+    /**
+     * Makes a new account. Returns true when it's ready to use, false when Supabase
+     * first sends a confirmation email. The username is saved now, or at the first log-in.
+     */
+    suspend fun signup(email: String, username: String, password: String): Boolean {
+        val mail = email.trim()
+        val name = username.trim().removePrefix("@")
+        if (!mail.contains("@") || !mail.contains(".")) throw Exception("That email doesn't look right")
+        if (!Profiles.validName(name)) throw Exception("Usernames are 3–20 letters, numbers or _")
+        if (password.length < 8) throw Exception("Use a password of at least 8 characters")
+        if (Profiles.usernameFree(name) == false) throw Exception("@$name is taken. Try another.")
+        val body = JSONObject().put("email", mail).put("password", password).toString()
+        val r = Net.post("$URL/auth/v1/signup", body, anon)
+        if (!r.ok) {
+            val msg = runCatching { JSONObject(r.body).let { it.str("msg") ?: it.str("error_description") ?: it.str("message") } }.getOrNull()
+            throw Exception(when {
+                msg?.contains("already", true) == true -> "There's already an account with that email. Log in instead."
+                msg?.contains("rate", true) == true -> "Too many sign-ups just now. Try again in an hour."
+                msg != null -> msg
+                else -> "Couldn't create the account (${r.code})"
+            })
+        }
+        sp.edit().putString("pendingUsername", name).apply()
+        val o = JSONObject(r.body)
+        if (!o.has("access_token")) return false
+        keep(o)
+        sync()
+        runCatching { Profiles.load() }
+        claimUsername()
+        return true
+    }
+
+    /** Saves the username chosen at sign-up, once the account can log in. */
+    suspend fun claimUsername() {
+        val name = sp.getString("pendingUsername", null) ?: return
+        if (accountEmail == null || Profiles.available == false) return
+        if (Profiles.me == null) runCatching { Profiles.saveUsername(name) }
+        sp.edit().remove("pendingUsername").apply()
     }
 
     fun logout() {

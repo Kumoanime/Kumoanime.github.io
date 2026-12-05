@@ -356,10 +356,11 @@ fun TabsScreen() {
                                 }
                             }
                         }
+                        KButton("Create account", focusKey = "acct:signup") { createAccount(context, scope) }
                         KText("Or scan with your phone", 12, Muted, modifier = Modifier.padding(top = 6.dp))
                         PhoneQr(PairMode.LOGIN, 160.dp, "It needs to be on the same WiFi.")
                     } else Tile(requester = firstAccount, grow = 1f, outline = false, onClick = {}) {
-                        PhoneQr(PairMode.LOGIN, 190.dp, "Scan to log in from your phone. It needs to be on the same WiFi.")
+                        PhoneQr(PairMode.LOGIN, 190.dp, "Scan with your phone to log in or create an account. It needs to be on the same WiFi.")
                     }
                 }
             }
@@ -1035,7 +1036,6 @@ fun ShowScreen(id: Int, ep: Int? = null, choose: Boolean = false) {
                     }
                     m.trailer?.let { trailer -> KButton("▶ Trailer", focusKey = "show:trailer") { openTrailer(context, trailer) } }
                     KButton("Related", focusKey = "show:related") { Nav.push(Route.Related(m.id)) }
-                    KButton("Comments", focusKey = "show:comments") { Nav.push(Route.Comments(m.id)) }
                     if (Device.touch && count > 0) KButton("Download", focusKey = "show:download") { downloadMenu(context, m, count, next) }
                 }
                 if (seasons.size > 1) {
@@ -1100,6 +1100,27 @@ private fun openTrailer(context: android.content.Context, id: String) {
 }
 
 object LastFailure { var message by mutableStateOf<String?>(null) }
+
+/** Creates an account on the tablet itself: email, username, then password twice. */
+private fun createAccount(context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope) {
+    askText(context, "Your email") { mail ->
+        if (mail.isBlank()) return@askText
+        askText(context, "Choose a username (3–20 letters, numbers or _)") { name ->
+            if (name.isBlank()) return@askText
+            askText(context, "Choose a password (at least 8 characters)", password = true) { pass ->
+                if (pass.isEmpty()) return@askText
+                askText(context, "Type the password again", password = true) { again ->
+                    if (again != pass) { Toast.makeText(context, "The passwords didn't match. Try again.", Toast.LENGTH_LONG).show(); return@askText }
+                    scope.launch {
+                        runCatching { Store.signup(mail, name, pass) }
+                            .onSuccess { ready -> Toast.makeText(context, if (ready) "Welcome to Kumo, @${name.trim().removePrefix("@")}" else "Check $mail for a link to confirm, then log in.", Toast.LENGTH_LONG).show() }
+                            .onFailure { Toast.makeText(context, it.message ?: "Couldn't create the account", Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** Download choices for a show, on the tablet. */
 private fun downloadMenu(context: android.content.Context, m: Media, count: Int, next: Int) {

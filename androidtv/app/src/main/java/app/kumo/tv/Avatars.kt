@@ -89,7 +89,7 @@ fun askLong(context: Context, title: String, initial: String, max: Int, onDone: 
 
 private fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_LONG).show()
 
-/** Commenting needs a username first. */
+/** Runs [then] once the account has a username, asking for one first if needed. */
 fun needUsername(context: Context, then: () -> Unit) {
     if (Profiles.me != null) { then(); return }
     askUsername(context, then)
@@ -108,104 +108,6 @@ fun askUsername(context: Context, then: () -> Unit = {}) {
 }
 
 private val profileScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
-
-/** Everyone's comments on one anime, newest first. Anyone can read; logged-in users with a username post. */
-@Composable
-fun CommentsScreen(animeId: Int) {
-    val context = LocalContext.current
-    val m = AniList.cached(animeId)
-    val list = remember(animeId) { mutableStateListOf<Profiles.Comment>() }
-    var loading by remember(animeId) { mutableStateOf(false) }
-    var end by remember(animeId) { mutableStateOf(false) }
-    var error by remember(animeId) { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val state = rememberLazyListState()
-    val more: () -> Unit = {
-        if (!loading && !end) {
-            loading = true
-            scope.launch {
-                runCatching { Profiles.comments(animeId, list.lastOrNull()?.at) }
-                    .onSuccess { page -> list.addAll(page.filter { c -> list.none { it.id == c.id } }); if (page.size < 40) end = true; error = null }
-                    .onFailure { error = it.message; end = true }
-                loading = false
-            }
-        }
-    }
-    LaunchedEffect(animeId, Profiles.version) { list.clear(); end = false; loading = false; more() }
-    LaunchedEffect(Store.accountEmail) { if (Store.accountEmail != null) runCatching { Profiles.load() } }
-    LaunchedEffect(state) {
-        snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it >= state.layoutInfo.totalItemsCount - 4) more() }
-    }
-    val write: () -> Unit = {
-        when {
-            Store.accountEmail == null -> toast(context, "Log in first: the account button at the top right of Home.")
-            else -> needUsername(context) {
-                askLong(context, "Your comment on ${m?.title ?: "this anime"}", "", 500) { body ->
-                    if (body.isBlank()) return@askLong
-                    pick(context, "Does it spoil anything?", listOf("No spoilers", "Yes, hide it as a spoiler")) { i ->
-                        profileScope.launch {
-                            runCatching { Profiles.addComment(animeId, body, i == 1) }.onFailure { toast(context, it.message ?: "Couldn't post") }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    LazyColumn(Modifier.fillMaxSize().background(Color.Black), state = state, contentPadding = PaddingValues(horizontal = 40.dp, vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item(key = "head") {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                m?.cover?.let { AsyncImage(it, null, Modifier.size(60.dp, 86.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop) }
-                Column(Modifier.weight(1f)) {
-                    KText("Comments", 26, bold = true)
-                    KText(m?.title ?: "", 14, Muted, lines = 1)
-                }
-                KButton("Add a comment", focusKey = "comments:add", solid = true) { write() }
-            }
-        }
-        items(list, key = { it.id }) { CommentRow(it) }
-        item(key = "foot") {
-            KText(when {
-                error != null -> error!!
-                loading -> "Loading…"
-                list.isEmpty() -> "No comments yet. Be the first."
-                else -> ""
-            }, 14, Muted, modifier = Modifier.padding(8.dp))
-        }
-    }
-}
-
-@Composable
-private fun CommentRow(c: Profiles.Comment) {
-    val context = LocalContext.current
-    var reveal by remember(c.id) { mutableStateOf(false) }
-    Tile(Modifier.fillMaxWidth().widthIn(max = 1000.dp), radius = 16.dp, grow = 1f, outline = false, background = Color(0xFF17171C), focusedBackground = Color(0xFF2A2A33), onClick = {
-        if (c.spoiler && !reveal) reveal = true else commentMenu(context, c)
-    }) { _ ->
-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AvatarImage(c.user.avatar, 40.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    KText("@${c.user.username}", 14, bold = true, lines = 1)
-                    KText(Profiles.ago(c.at), 12, Muted, lines = 1)
-                }
-                if (c.spoiler && !reveal) KText("⚠  Spoiler. Press to show.", 15, Orange, bold = true)
-                else KText(c.body, 15, Color(0xFFEDEDF2))
-            }
-        }
-    }
-}
-
-private fun commentMenu(context: Context, c: Profiles.Comment) {
-    if (c.user.id == Profiles.myId) {
-        pick(context, "Your comment", listOf("Delete it", "Cancel")) { if (it == 0) profileScope.launch { Profiles.deleteComment(c); toast(context, "Deleted") } }
-    } else if (Store.accountEmail != null) {
-        pick(context, "@${c.user.username}", listOf("Report this comment", "Cancel")) { i ->
-            if (i == 0) pick(context, "Why?", listOf("Spam", "Abuse or harassment", "Unmarked spoilers", "Something else")) { r ->
-                profileScope.launch { Profiles.report(c, listOf("spam", "abuse", "spoilers", "other")[r]); toast(context, "Thanks, reported.") }
-            }
-        }
-    }
-}
 
 /** Pick an anime character as your avatar. */
 @Composable

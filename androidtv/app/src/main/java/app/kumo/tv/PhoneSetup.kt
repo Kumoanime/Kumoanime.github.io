@@ -106,7 +106,19 @@ class PairServer(private val token: String, private val mode: PairMode, private 
         val notes = ArrayList<String>()
         val email = form["email"]?.trim().orEmpty()
         val password = form["password"].orEmpty()
-        if (mode == PairMode.LOGIN && email.isNotEmpty() && password.isNotEmpty()) {
+        if (mode == PairMode.LOGIN && form["do"] == "signup") {
+            val name = form["username"]?.trim().orEmpty()
+            when {
+                email.isEmpty() || name.isEmpty() || password.isEmpty() -> notes.add("Fill in your email, a username and a password.")
+                password != form["password2"] -> notes.add("The two passwords don't match.")
+                else -> {
+                    val result = runCatching { withContext(Dispatchers.Main) { Store.signup(email, name, password) } }
+                    notes.add(result.fold(
+                        { ready -> if (ready) "Account created. You're logged in on the TV as @${name.removePrefix("@")}." else "Almost done: open the email Kumo just sent to $email and tap the link, then log in here." },
+                        { "Couldn't create the account: ${it.message}" }))
+                }
+            }
+        } else if (mode == PairMode.LOGIN && email.isNotEmpty() && password.isNotEmpty()) {
             val result = runCatching { withContext(Dispatchers.Main) { Store.login(email, password) } }
             notes.add(result.fold({ "Logged in as $email." }, { "Login failed: ${it.message}" }))
         }
@@ -138,7 +150,7 @@ class PairServer(private val token: String, private val mode: PairMode, private 
 
     private fun fields() = if (mode == PairMode.ANILIST) """<h2>AniList</h2><p><a style="color:#ff8a1f" target="_blank" rel="noopener" href="${AniListSync.authorizeUrl}">1. Sign in to AniList and approve Kumo</a></p>
 <label>2. Copy the code it shows, then paste it here<textarea name="token" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
-    else if (mode == PairMode.LOGIN) """<h2>Kumo account</h2><label>Email or username<input name="email" type="text" autocomplete="username" autocapitalize="none" autocorrect="off"></label>
+    else if (mode == PairMode.LOGIN) """<h2>Log in</h2><label>Email or username<input name="email" type="text" autocomplete="username" autocapitalize="none" autocorrect="off"></label>
 <label>Password<input name="password" type="password" autocomplete="current-password"></label>"""
     else """<h2>Extension repos</h2><label>Paste CloudStream or Aniyomi repo links, one per line<textarea name="addons" rows="4" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>"""
 
@@ -146,12 +158,19 @@ class PairServer(private val token: String, private val mode: PairMode, private 
         val form = if (k.isEmpty()) "" else """
 <form method="post" action="/"><input type="hidden" name="k" value="$k">
 ${fields()}
-<button>Send to TV</button></form>"""
+<button>${if (mode == PairMode.LOGIN) "Log in on the TV" else "Send to TV"}</button></form>""" + if (mode != PairMode.LOGIN) "" else """
+<form method="post" action="/" style="margin-top:34px;padding-top:6px;border-top:1px solid #333"><input type="hidden" name="k" value="$k"><input type="hidden" name="do" value="signup">
+<h2>New to Kumo? Create an account</h2><p style="color:#bbb;font-size:15px;margin:0">Your watching list and progress then follow you to every device.</p>
+<label>Email<input name="email" type="email" autocomplete="email" autocapitalize="none" autocorrect="off"></label>
+<label>Username (3–20 letters, numbers or _)<input name="username" type="text" autocomplete="nickname" autocapitalize="none" autocorrect="off" maxlength="20" pattern="[A-Za-z0-9_]{3,20}"></label>
+<label>Password (at least 8 characters)<input name="password" type="password" autocomplete="new-password" minlength="8"></label>
+<label>Password again<input name="password2" type="password" autocomplete="new-password" minlength="8"></label>
+<button>Create account</button></form>"""
         return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kumo TV setup</title>
 <style>body{margin:0;padding:20px;background:#000;color:#fff;font:17px -apple-system,system-ui,sans-serif}h1{color:#ff8a1f;margin:0 0 4px}h2{font-size:18px;margin:24px 0 8px}
 label{display:block;margin:10px 0;color:#bbb;font-size:15px}input:not([type=hidden]),textarea{display:block;box-sizing:border-box;width:100%;margin-top:6px;padding:12px;border:1px solid #444;border-radius:10px;background:#17171b;color:#fff;font-size:16px}
 button{width:100%;margin-top:20px;padding:14px;border:0;border-radius:10px;background:#ff8a1f;color:#000;font-size:17px;font-weight:700}.n{margin-top:14px;padding:12px;border-radius:10px;background:#26262c}</style></head>
-<body><h1>KUMO</h1><div>TV setup</div>${if (note.isEmpty()) "" else "<div class=n>$note</div>"}$form</body></html>"""
+<body><h1>KUMO</h1><div>${if (mode == PairMode.LOGIN) "Your Kumo account" else "TV setup"}</div>${if (note.isEmpty()) "" else "<div class=n>$note</div>"}$form</body></html>"""
     }
 
     companion object {

@@ -9,13 +9,11 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
- * Usernames and comments, kept in the account's Supabase project
+ * Usernames and avatars, kept in the account's Supabase project
  * (tables made by androidtv/supabase/accounts.sql).
  */
 object Profiles {
     data class Profile(val id: String, val username: String, val avatar: String?)
-
-    data class Comment(val id: Long, val user: Profile, val body: String, val spoiler: Boolean, val at: Long)
 
     /** null while unknown; false when accounts.sql hasn't been run yet. */
     var available by mutableStateOf<Boolean?>(null)
@@ -27,7 +25,6 @@ object Profiles {
     private val base get() = "${Store.SUPABASE}/rest/v1"
     private val anon get() = mapOf("apikey" to Store.KEY)
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-    private fun utc() = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
     private fun missing(r: HttpResult) = r.code == 404 || r.body.contains("PGRST205") || r.body.contains("does not exist")
 
     fun signedOut() { me = null; myId = null }
@@ -70,6 +67,16 @@ object Profiles {
         if (r.ok) me = cur.copy(avatar = url)
     }
 
+    fun validName(name: String) = Regex("^[A-Za-z0-9_]{3,20}$").matches(name)
+
+    /** False when someone already has the username (any capitals); null when it can't be checked. */
+    suspend fun usernameFree(name: String): Boolean? {
+        val pattern = name.replace("_", "\\_")
+        val r = Net.get("$base/profiles?select=id&username=ilike.${enc(pattern)}&limit=1", anon)
+        if (!r.ok) { if (missing(r)) available = false; return null }
+        return JSONArray(r.body).length() == 0
+    }
+
     /** The email for a username, only if the password is right (checked by the database). */
     suspend fun emailFor(username: String, password: String): String? {
         val body = JSONObject().put("name", username.trim().removePrefix("@")).put("pass", password).toString()
@@ -82,61 +89,6 @@ object Profiles {
         return r.body.trim().trim('"').takeIf { it.isNotEmpty() && it != "null" }
     }
 
-    // ---- comments on an anime's page: anyone can read, signed-in users post ----
-
-    private const val SELECT = "id,body,spoiler,created_at,author:profiles(id,username,avatar)"
-
-    private fun comment(o: JSONObject): Comment? {
-        val a = o.optJSONObject("author") ?: return null
-        val at = runCatching { utc().parse(o.getString("created_at").take(19))!!.time }.getOrDefault(0L)
-        return Comment(o.getLong("id"), profile(a), o.optString("body"), o.optBoolean("spoiler"), at)
-    }
-
-    /** Newest first, 40 at a time; [before] is the time of the last one shown. */
-    suspend fun comments(animeId: Int, before: Long? = null): List<Comment> {
-        val h = Store.auth()?.second ?: anon
-        var url = "$base/comments?select=${enc(SELECT)}&anime_id=eq.$animeId&order=created_at.desc&limit=40"
-        if (before != null) url += "&created_at=lt.${enc(utc().format(java.util.Date(before)) + "Z")}"
-        val r = Net.get(url, h)
-        if (!r.ok) { if (missing(r)) { available = false; throw Exception("Comments need the one-time database setup.") }; throw Exception("Couldn't load comments") }
-        available = true
-        return JSONArray(r.body).objects().mapNotNull(::comment)
-    }
-
-    suspend fun commentCount(animeId: Int): Int? {
-        val h = Store.auth()?.second ?: anon
-        val r = Net.get("$base/comments?select=id&anime_id=eq.$animeId&limit=1000", h)
-        return if (r.ok) JSONArray(r.body).length() else null
-    }
-
-    suspend fun addComment(animeId: Int, body: String, spoiler: Boolean) {
-        val (_, h) = Store.auth() ?: throw Exception("Log in first")
-        val o = JSONObject().put("anime_id", animeId).put("body", body.trim()).put("spoiler", spoiler)
-        val r = Net.post("$base/comments", o.toString(), h)
-        if (!r.ok) throw Exception(if (r.body.contains("comments_body_check")) "Comments can be up to 500 characters." else "Couldn't post (${r.code})")
-        version++
-    }
-
-    suspend fun deleteComment(c: Comment) {
-        val (_, h) = Store.auth() ?: return
-        if (Net.delete("$base/comments?id=eq.${c.id}", h).ok) version++
-    }
-
-    suspend fun report(c: Comment, reason: String) {
-        val (_, h) = Store.auth() ?: return
-        Net.post("$base/comment_reports", JSONObject().put("comment_id", c.id).put("reason", reason).toString(), h)
-    }
-
-    fun ago(at: Long): String {
-        val s = (System.currentTimeMillis() - at) / 1000
-        return when {
-            s < 60 -> "now"
-            s < 3600 -> "${s / 60}m ago"
-            s < 86400 -> "${s / 3600}h ago"
-            s < 7 * 86400 -> "${s / 86400}d ago"
-            else -> java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.UK).format(java.util.Date(at))
-        }
-    }
 }
 
 /** Anime characters from AniList to use as avatars, most popular first. */

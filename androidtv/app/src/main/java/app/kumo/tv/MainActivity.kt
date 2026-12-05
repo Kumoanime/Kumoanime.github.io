@@ -58,7 +58,6 @@ sealed class Route {
     data class Related(val id: Int) : Route()
     data class More(val key: String) : Route()
     data object Avatars : Route()
-    data class Comments(val id: Int) : Route()
     data object Downloads : Route()
 }
 
@@ -103,7 +102,6 @@ class MainActivity : ComponentActivity() {
                         is Route.Related -> RelatedScreen(r.id)
                         is Route.More -> MoreScreen(r.key)
                         Route.Avatars -> AvatarsScreen()
-                        is Route.Comments -> androidx.compose.runtime.key(r.id) { CommentsScreen(r.id) }
                         Route.Downloads -> DownloadsScreen()
                     }
                     if (Splash.done) UpdatePrompt()
