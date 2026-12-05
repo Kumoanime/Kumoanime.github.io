@@ -867,7 +867,7 @@ fun SettingsScreen() {
     }
 }
 
-private const val KOFI = "https://ko-fi.com/kumo07"
+const val KOFI = "https://ko-fi.com/kumo07"
 
 /** A tip jar. Nothing in Kumo is locked behind it. */
 @Composable
@@ -878,10 +878,8 @@ private fun SupportKumo() {
         if (!Device.touch) QrImage(KOFI, 110.dp)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             KText("Kumo is free and made by one person. If you enjoy it, you can leave a tip on Ko-fi. Nothing is locked behind it.", 13, Muted)
-            if (Device.touch) KButton("Support on Ko-fi", focusKey = "set:kofi", solid = true) {
-                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(KOFI))) }
-                    .onFailure { Toast.makeText(context, "Open ko-fi.com/kumo07 in your browser", Toast.LENGTH_LONG).show() }
-            } else KText("Scan with your phone, or visit ko-fi.com/kumo07", 13, Color.White, bold = true)
+            if (Device.touch) KButton("Support on Ko-fi", focusKey = "set:kofi", solid = true) { Nav.push(Route.Support) }
+            else KText("Scan with your phone, or visit ko-fi.com/kumo07", 13, Color.White, bold = true)
         }
     }
 }

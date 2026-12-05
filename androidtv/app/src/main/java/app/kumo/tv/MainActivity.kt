@@ -60,6 +60,7 @@ sealed class Route {
     data class More(val key: String) : Route()
     data object Avatars : Route()
     data object Downloads : Route()
+    data object Support : Route()
 }
 
 object Nav {
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
                         is Route.More -> MoreScreen(r.key)
                         Route.Avatars -> AvatarsScreen()
                         Route.Downloads -> DownloadsScreen()
+                        Route.Support -> SupportScreen()
                     }
                     if (Splash.done) UpdatePrompt()
                     if (!Splash.done) SplashScreen()
